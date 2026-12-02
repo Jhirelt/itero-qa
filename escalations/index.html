@@ -842,6 +842,7 @@ const DETAIL_FIELDS = [
   { key:'scanner',     col:'scanner_model',     label:'Scanner model', options:SCANNER_MODELS },
   { key:'origin',      col:'origin',            label:'Origin of the escalation', options:ORIGINS },
   { key:'calledbefore', col:'called_before',    label:'Had they called before about this error or related errors?', options:['Yes','No'] },
+  { key:'prevrepl',    col:'previous_replacement', label:'Was there a previous replacement?', options:['Yes','No'] },
 ];
 let OPEN = [];             // escalation_open_tickets rows (entered on the page)
 let DETAILS = new Map();   // ticket_number -> escalation_ticket_details row
