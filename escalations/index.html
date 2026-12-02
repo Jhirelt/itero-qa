@@ -393,8 +393,8 @@ iVBORw0KGgoAAAANSUhEUgAAAgAAAADaCAYAAADQQvqaAAAfH0lEQVR4nO3deZRkVZXv8e+uYiommYtJ
           <div class="cal-foot"><span id="nlCalSel">Pick the first day</span><span class="spacer"></span><button class="btn btn-ghost" id="nlCalClear">Clear</button><button class="btn btn-primary" id="nlCalApply" disabled>Open newsletter</button></div>
         </div>
       </div>
-      <button class="btn btn-ghost" id="btnPdfReport" title="A three-page report of the selected period (key numbers, root causes, solutions and origins), to print or save as PDF"><svg viewBox="0 0 24 24" fill="none"><path d="M7 3h7l5 5v13H7z M14 3v5h5" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M10 13h6M10 17h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Report</button>
-      <button class="btn btn-ghost" id="btnPptx" title="The same three-page report as a PowerPoint file"><svg viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="12" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M12 17v3M8 20h8M8 13l2.5-3 2 2L16 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>PowerPoint</button>
+      <button class="btn btn-ghost" id="btnPdfReport" title="The report of the selected period (key numbers, root causes, solutions, origins and the iTero Support heatmap), to print or save as PDF"><svg viewBox="0 0 24 24" fill="none"><path d="M7 3h7l5 5v13H7z M14 3v5h5" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M10 13h6M10 17h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Report</button>
+      <button class="btn btn-ghost" id="btnPptx" title="Preview the report slides, then download them as a PowerPoint file"><svg viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="12" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M12 17v3M8 20h8M8 13l2.5-3 2 2L16 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>PowerPoint</button>
       <button class="btn btn-ghost" id="btnExportPeriod" title="Export the tickets closed in the period to Excel"><svg viewBox="0 0 24 24" fill="none"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Excel</button>
     </div>
 
@@ -1211,7 +1211,7 @@ function supCount(rows){
 function supAnnual(last, keep, topN){
   const ys = new Date(last.getFullYear(), 0, 1);
   const months = monthSpans(ys, last, 12).filter(m => SUP_CASES.some(r => r._d && inRange(r._d, m.s, m.e)));
-  if(!months.length) return { months, grid:[], colTot:[], all:0, bullets:[], last, year: last.getFullYear(), range:'' };
+  if(!months.length) return { months, grid:[], colTot:[], all:0, bullets:[], spikes:[], last, year: last.getFullYear(), range:'' };
   const yRows = SUP_CASES.filter(r => r._d && inRange(r._d, ys, months[months.length - 1].e));
   const idx = new Map(), grid = [];
   supCount(yRows).filter(keep).slice(0, topN).forEach(t => { idx.set(supKey(t.label), grid.length); grid.push({ label:t.label, tot:t.value, v: months.map(() => 0) }); });
@@ -1224,7 +1224,7 @@ function supAnnual(last, keep, topN){
   const bullets = grid.slice(0, 3).map((r, i) => i === 0 ? `${esc(r.label)} is the largest call driver at ${n(r.tot)} cases (${Math.round(r.tot / all * 100)}% of the volume).` : `${esc(r.label)} (${Math.round(r.tot / all * 100)}%).`)
     .concat(spikes.map(x => `${esc(x.label)} spiked in ${fullM(x.m)} (${n(x.v)} cases, against ${n(Math.round(x.avg))} a month on average).`));
   const range = `${fullM(months[0])} to ${fullM(months[months.length - 1])}${months[months.length - 1].e > new Date() ? ' (month in progress)' : ''}`;
-  return { months, grid, colTot, all, bullets, last, year: last.getFullYear(), range };
+  return { months, grid, colTot, all, bullets, spikes, last, year: last.getFullYear(), range };
 }
 function renderSupport(){
   $('btnSupUpload').classList.toggle('hidden', !(ME && ME.can_upload));
@@ -1757,7 +1757,7 @@ $('btnSummaryCopy').addEventListener('click', async ()=>{
 });
 
 /* ---------- PDF report: opens in a new tab, printed or saved as PDF from the browser ---------- */
-/* ---------- Report (PDF) and PowerPoint: the same three pages, built from the selected period ---------- */
+/* ---------- Report (PDF) and PowerPoint: the same four pages, built from the selected period ---------- */
 // Numbers shared by both: closed tickets of the period, the current open list, root causes (real fault for
 // customer satisfaction tickets), solutions, replacements and origins by group with their sub-issues.
 const DECK_FOOTER = 'iTero Tech Support | Escalations Team';
@@ -1788,15 +1788,23 @@ function deckData(){
     repl: { total: repl.length, full: replOf('PPC & Wand'), ppc: replOf('PPC'), wand: replOf('Wand'), wheel: replOf('Wheelstand'), doa: replOf('DOA'),
             doaOrigin: closed.filter(t => t._sp.details.origin === 'Replacement arrived faulty (DOA)').length },
     groups, withOrigin,
+    // From the newsletter: the previous period of the same length and the avoidable count.
+    prev: R.prev, pw: PERIOD_WORD[PERIOD], avoid: R.avoid, classed: R.valid + R.avoid,
+    // iTero Support annual heatmap (4th page): top 12 Technical categories, January to the month the period ends in.
+    sup: SUP_CASES.some(r => r._d) ? supAnnual(addDays(R.e, -1), r => supKind(r.label) === 'Technical', 12) : null,
   };
 }
+// Short comparison lines for the KPIs, against the previous period of the same length.
+const deckVsClosed = D => { if(!D.prev.n) return D.range.short; const d = D.n - D.prev.n; return d === 0 ? `Same as previous ${D.pw}` : `${d > 0 ? '+' : '−'}${Math.abs(d)} vs previous ${D.pw}`; };
+const deckVsAvg = D => D.prev.avg == null ? 'Opened to closed' : `Previous ${D.pw}: ${d1(D.prev.avg)} days`;
 function deckLead(D){
   if(!D.n) return `No escalations were closed in this period. ${D.open.length ? `${cap(word(D.open.length))} ${D.open.length === 1 ? 'escalation remains' : 'escalations remain'} open.` : ''}`;
   const lead = D.rc.filter(r => r.value === (D.rc[0] || {}).value).map(r => r.label);
   const causes = !lead.length ? '' : lead.length === 1 ? `${lead[0]} was the leading root cause` : lead.length <= 3 ? `${lead.slice(0, -1).join(', ')} and ${lead[lead.length - 1]} were the leading root causes` : `${lead.length} root causes were tied at the top`;
-  return [`${cap(word(D.n))} ${D.n === 1 ? 'escalation was' : 'escalations were'} closed${D.avg != null ? `, taking ${d1(D.avg)} days on average to resolve; ${word(D.in3)} of them (${pct(D.in3, D.durs)}%) ${D.in3 === 1 ? 'was' : 'were'} closed within three days` : ''}.`,
+  const dp = D.n - D.prev.n, vs = D.prev.n ? `, ${dp === 0 ? 'the same as' : `${word(Math.abs(dp))} ${dp > 0 ? 'more than' : 'fewer than'}`} the previous ${D.pw}` : '';
+  return [`${cap(word(D.n))} ${D.n === 1 ? 'escalation was' : 'escalations were'} closed${vs}${D.avg != null ? `, taking ${d1(D.avg)} days on average to resolve; ${word(D.in3)} of them (${pct(D.in3, D.durs)}%) ${D.in3 === 1 ? 'was' : 'were'} closed within three days` : ''}.`,
     D.repl.total ? `Part replacements resolved ${word(D.repl.total)} ${D.repl.total === 1 ? 'case' : 'cases'} (${pct(D.repl.total, D.n)}%)${causes ? `, and ${causes}` : ''}.` : causes ? `${cap(causes)}.` : '',
-    `${D.open.length ? cap(word(D.open.length)) : 'No'} ${D.open.length === 1 ? 'escalation remains' : 'escalations remain'} open.`].filter(Boolean).join(' ');
+    `${D.avoid ? `${cap(word(D.avoid))} ${D.avoid === 1 ? 'case was' : 'cases were'} classified as avoidable, and ${D.open.length ? word(D.open.length) : 'no'}` : D.open.length ? cap(word(D.open.length)) : 'No'} ${D.open.length === 1 ? 'escalation remains' : 'escalations remain'} open.`].filter(Boolean).join(' ');
 }
 // Cuts a label to a length that fits its box, at a word break.
 const clip = (x, max) => { x = String(x || '').replace(/\s+/g, ' ').trim(); return x.length > max ? x.slice(0, max - 1).replace(/[\s·,|-]+\S*$/, '') + '…' : x; };
@@ -1805,9 +1813,16 @@ const subList = subs => subs.slice(0, 4).map(x => x.value > 1 ? `${x.label} (${x
 const shortOrigin = o => o.replace(' (already resolved / out of scope)', ' (resolved / out of scope)');
 const shortSol = l => l.replace('Part Replacement – ', 'Replacement – ').replace('Information Shared', 'Info shared');
 
-function buildDeckHtml(){
-  const D = deckData(), R = D.repl, n = D.n;
-  const head = h => `<div class="dh"><img src="${REPORT_LOGO}" alt="iTero Escalations"><div class="dt"><div class="ey">CSC Escalations</div><h1>${esc(h)}</h1></div><div class="dr">Escalations review<br>${esc(D.title)}</div></div>`;
+// PDF report and PowerPoint preview: the same four pages (the 4th only when the iTero Support Excel is uploaded).
+function buildDeckHtml(pptx = false){
+  const D = deckData();
+  return reportDoc(`Escalations Report ${D.title}`, deckPagesHtml(D, { support:true }), false, false, pptx);
+}
+// The deck pages (overview, root causes and solutions, origins); opts.support adds a 4th page with the
+// iTero Support annual heatmap in the same format.
+function deckPagesHtml(D, opts = {}){
+  const R = D.repl, n = D.n;
+  const head = (h, ey = 'CSC Escalations') => `<div class="dh"><img src="${REPORT_LOGO}" alt="iTero Escalations"><div class="dt"><div class="ey">${esc(ey)}</div><h1>${esc(h)}</h1></div><div class="dr">${esc(opts.label || 'Escalations review')}<br>${esc(D.title)}</div></div>`;
   const foot = () => `<div class="df"><span>${esc(D.dates)}</span><span>${DECK_FOOTER}</span></div>`;
   const bars = (rows, total, cls = '') => { const top = Math.max(1, ...rows.map(r => r.value));
     return `<table class="hb ${cls}">${rows.map(r => `<tr><td class="l">${esc(r.label)}</td><td class="b"><span class="tr"><span class="fl" style="width:${(r.value / top * 100).toFixed(1)}%"></span></span></td><td class="v"><b>${r.value}</b><i>${pct(r.value, total)}%</i></td></tr>`).join('')}</table>`; };
@@ -1815,7 +1830,7 @@ function buildDeckHtml(){
   const bTop = Math.max(1, ...D.buckets.map(b => b[1]));
   const p1 = `<section class="page dk">${head('Escalations Overview')}<div class="db">
     <div class="lead">${esc(deckLead(D))}</div>
-    <div class="ks">${kpi('kc', 'Closed', n, 'tickets', D.range.short)}${kpi('kr', 'Open', D.open.length, 'tickets', `${D.openBiz} Business · ${D.open.length - D.openBiz} CSC`)}${kpi('ka', 'Avg days to close', d1(D.avg), 'days', 'Opened to closed')}${kpi('kt', 'Within 3 days', D.durs ? pct(D.in3, D.durs) + '%' : '–', '', `${D.in3} of ${D.durs} tickets`)}${kpi('kg', 'CSAT', D.csat, 'tickets', `Customer satisfaction · ${pct(D.csat, n)}%`)}</div>
+    <div class="ks">${kpi('kc', 'Closed', n, 'tickets', deckVsClosed(D))}${kpi('kr', 'Open', D.open.length, 'tickets', `${D.openBiz} Business · ${D.open.length - D.openBiz} CSC`)}${kpi('ka', 'Avg resolution', d1(D.avg), 'days', deckVsAvg(D))}${kpi('kt', 'Within 3 days', D.durs ? pct(D.in3, D.durs) + '%' : '–', '', `${D.in3} of ${D.durs} tickets`)}${kpi('kv2', 'Avoidable', D.avoid, 'tickets', D.classed ? `${pct(D.avoid, D.classed)}% of classified cases` : 'None classified yet')}${kpi('kg', 'CSAT', D.csat, 'tickets', `Customer satisfaction · ${pct(D.csat, n)}%`)}</div>
     <div class="two"><div><h2>Days to close</h2><div class="col">${D.buckets.map(([l, v]) => `<div><b>${v}</b><i style="height:${Math.max(2, v / bTop * 250)}px"></i><span>${esc(l)}</span></div>`).join('')}</div></div>
     <div><h2>Still open (${D.open.length})</h2>${D.open.length ? D.open.map(o => `<div class="op"><div class="on">${esc(o.ticket_number)}</div><div class="os"><div>${esc(o.subject || '')}</div><div><span class="tag${o.business ? ' biz' : ''}">${o.business ? 'Business' : 'CSC'}</span>${esc(o.status_note || '')}</div></div><div class="od">${o._o ? 'Opened ' + esc(fmtShort(o._o)) : ''}</div></div>`).join('') : '<p class="muted">No escalations are open.</p>'}</div></div>
   </div>${foot()}</section>`;
@@ -1841,8 +1856,8 @@ function buildDeckHtml(){
   .dk .db{ flex:1; padding:6px 44px 10px; }
   .dk .df{ display:flex; justify-content:space-between; gap:20px; margin:0 44px 20px; padding-top:8px; border-top:1px solid #e4e0db; font-size:9px; color:#9b958d; } .dk .df span:last-child{ color:#7c766e; font-size:10px; white-space:nowrap; }
   .dk .lead{ background:#faf9f7; border:1px solid #ece8e3; border-radius:10px; padding:13px 18px; font-size:12.5px; line-height:1.55; margin-bottom:34px; }
-  .dk .ks{ display:grid; grid-template-columns:repeat(5,1fr); gap:22px; margin-bottom:40px; }
-  .dk .k{ border-top:4px solid #3d3935; padding-top:10px; } .dk .k.kr{ border-color:#c2453d; } .dk .k.ka{ border-color:#c98a2e; } .dk .k.kt{ border-color:#2cd4c8; } .dk .k.kg{ border-color:#9b958d; } .dk .k{ text-align:left; }
+  .dk .ks{ display:grid; grid-template-columns:repeat(6,1fr); gap:20px; margin-bottom:40px; }
+  .dk .k{ border-top:4px solid #3d3935; padding-top:10px; } .dk .k.kr{ border-color:#c2453d; } .dk .k.ka{ border-color:#c98a2e; } .dk .k.kt{ border-color:#2cd4c8; } .dk .k.kg{ border-color:#9b958d; } .dk .k.kv2{ border-color:#7a5fb0; } .dk .k{ text-align:left; }
   .dk .kl{ font-size:8.5px; letter-spacing:1.5px; text-transform:uppercase; color:#7c766e; }
   .dk .kv{ font-size:34px; color:#2b2926; margin:6px 0 4px; letter-spacing:-.5px; } .dk .kv small, .dk .big small{ font-size:14px; color:#7c766e; margin-left:6px; letter-spacing:0; }
   .dk .kf{ font-size:10px; color:#7c766e; }
@@ -1865,28 +1880,65 @@ function buildDeckHtml(){
   .dk .og2{ gap:28px; } .dk .og{ width:100%; border-collapse:collapse; margin-bottom:24px; border:1px solid #e4e0db; }
   .dk .og th{ text-align:left; font-size:10px; padding:9px 10px !important; font-weight:600; letter-spacing:1.2px; text-transform:uppercase; color:#1a9e95; padding:7px 9px; border-bottom:1px solid #e4e0db; } .dk .og th.gn{ text-align:right; color:#2b2926; letter-spacing:0; text-transform:none; white-space:nowrap; }
   .dk .og td{ padding:9px 10px; border-bottom:1px solid #e4e0db; vertical-align:middle; line-height:1.35; } .dk .og .oo{ width:36%; font-weight:600; border-right:1px solid #e4e0db; } .dk .og .os{ color:#7c766e; font-size:11px; } .dk .og .onum{ width:34px; text-align:right; font-weight:600; border-left:1px solid #e4e0db; }
+  ${opts.support ? SUP_DECK_CSS : ''}
   </style>`;
-  return reportDoc(`Escalations Report ${D.title}`, css + p1 + p2 + p3);
+  return css + p1 + p2 + p3 + (opts.support ? supportDeckPage(D, head, foot) : '');
 }
+// 4th page: the iTero Support annual heatmap from the newsletter, in the deck format. Heat table on top, then
+// three cards with the year-to-date total, the top call drivers and the spikes.
+const SUP_PURPLE = [94, 60, 160];
+const supHeat = (v, max) => 0.06 + 0.55 * Math.sqrt(v / max);
+function supportDeckPage(D, head, foot){
+  const A = D.sup; if(!A || !A.grid.length) return '';
+  const n = v => v.toLocaleString('en-US'), max = Math.max(1, ...A.grid.flatMap(r => r.v)), fullM = m => m.s.toLocaleDateString('en-US', { month:'long' });
+  const cell = v => { const a = supHeat(v, max); return `<td class="hc" style="background:rgba(${SUP_PURPLE.join(',')},${a.toFixed(2)});${a > 0.42 ? 'color:#fff;' : ''}">${v ? n(v) : '–'}</td>`; };
+  const top3 = A.grid.slice(0, 3), t3max = Math.max(1, ...top3.map(r => r.tot));
+  return `<section class="page dk">${head(`${A.year} | Annual Issue Heatmap`, 'iTero Support')}<div class="db">
+    <p class="ssub">Top ${A.grid.length} Technical issue categories in Salesforce, ${esc(A.range)}.</p>
+    <table class="sh"><thead><tr><th class="sc0">Issue Category</th>${A.months.map(m => `<th>${esc(m.label)}</th>`).join('')}<th class="st">Total</th></tr></thead><tbody>
+      ${A.grid.map(r => `<tr><td class="sc0">${esc(r.label)}</td>${r.v.map(cell).join('')}<td class="st">${n(r.tot)}</td></tr>`).join('')}
+      <tr class="stt"><td class="sc0">Total Cases</td>${A.colTot.map(v => `<td>${n(v)}</td>`).join('')}<td class="st">${n(A.all)}</td></tr></tbody></table>
+    <div class="scs">
+      <div class="scd sy"><div class="kl">Year to date</div><div class="big">${n(A.all)}<small>cases</small></div><div class="kf">Handled by the Support teams in these ${A.grid.length} Technical categories.</div></div>
+      <div class="scd"><div class="kl">Top call drivers</div>${top3.map(r => `<div class="sd"><span class="sl">${esc(r.label)}</span><span class="tr"><span class="fl" style="width:${(r.tot / t3max * 100).toFixed(1)}%"></span></span><span class="sv"><b>${n(r.tot)}</b><i>${Math.round(r.tot / A.all * 100)}%</i></span></div>`).join('')}</div>
+      <div class="scd"><div class="kl">Spikes</div>${A.spikes.length ? A.spikes.map(x => `<div class="sp"><b>${esc(x.label)}</b> · ${esc(fullM(x.m))}<br><span>${n(x.v)} cases against ${n(Math.round(x.avg))} a month on average (${(x.v / x.avg).toFixed(1)}×)</span></div>`).join('') : '<div class="sp"><span>No category spiked this year (a month at 1.5 times its average).</span></div>'}</div>
+    </div>
+  </div>${foot()}</section>`;
+}
+const SUP_DECK_CSS = `
+  .dk .ssub{ margin:-4px 0 12px; font-size:10.5px; color:#7c766e; }
+  .dk .sh{ width:100%; border-collapse:separate; border-spacing:2px; font-size:10px; table-layout:fixed; }
+  .dk .sh th{ font-size:8px; font-weight:600; letter-spacing:.8px; text-transform:uppercase; color:#7c766e; padding:4px 2px; text-align:center; }
+  .dk .sh td{ padding:4.5px 3px; text-align:center; border-radius:3px; white-space:nowrap; }
+  .dk .sh .sc0{ width:27%; text-align:left; font-weight:500; overflow:hidden; text-overflow:ellipsis; padding-left:2px; } .dk .sh th.sc0{ text-align:left; }
+  .dk .sh .st{ width:7.5%; font-weight:600; background:#f3f0f8; }
+  .dk .sh .stt td{ font-weight:600; border-top:1.5px solid #3d3935; background:#faf9f7; } .dk .sh .stt .st{ background:#5e3ca0; color:#fff; }
+  .dk .scs{ display:grid; grid-template-columns:1fr 1.5fr 1.6fr; gap:16px; margin-top:16px; }
+  .dk .scd{ background:#faf9f7; border:1px solid #ece8e3; border-radius:10px; padding:12px 16px; } .dk .scd .kl{ color:#5e3ca0; font-weight:600; margin-bottom:6px; }
+  .dk .scd .big{ font-size:36px; margin:2px 0 4px; } .dk .scd .kf{ line-height:1.4; }
+  .dk .sd{ display:grid; grid-template-columns:1.6fr 1fr 70px; align-items:center; gap:8px; padding:4px 0; font-size:11px; } .dk .sd .sl{ overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .dk .sd .fl{ background:#5e3ca0; } .dk .sd .sv{ text-align:right; white-space:nowrap; } .dk .sd .sv i{ font-style:normal; font-size:9px; color:#7c766e; margin-left:5px; }
+  .dk .sp{ padding:3px 0; font-size:11px; line-height:1.35; } .dk .sp span{ font-size:9.5px; color:#7c766e; }`;
 
-// PowerPoint: the same three slides, made in the browser with PptxGenJS (loaded the first time it is needed).
+// PowerPoint: the same four slides, made in the browser with PptxGenJS (loaded the first time it is needed).
 const PPTX_URL = 'https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js';
 const loadPptx = () => window.PptxGenJS ? Promise.resolve() : new Promise((ok, fail) => { const sc = document.createElement('script'); sc.src = PPTX_URL; sc.onload = ok; sc.onerror = fail; document.head.appendChild(sc); });
 const imgData = url => fetch(url).then(r => r.blob()).then(b => new Promise(ok => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.readAsDataURL(b); }));
-async function buildDeckPptx(){
-  const btn = $('btnPptx'); btn.disabled = true;
+// `doc` is the preview tab: the file is saved from there (the click happened in that tab), with its button busy meanwhile.
+async function buildDeckPptx(doc = document, btn = $('btnPptx')){
+  const label = btn.textContent; btn.disabled = true; if(doc !== document) btn.textContent = 'Preparing…';
   try{
     await loadPptx();
     const D = deckData(), RP = D.repl, n = D.n, logo = await imgData(REPORT_LOGO);
-    const INK='2B2926', CH='3D3935', TEAL='2CD4C8', TEALD='1A9E95', AMB='C98A2E', RED='C2453D', MUT='7C766E', LINE='E4E0DB', BOX='FAF9F7', BOXB='ECE8E3', TINT='E6F7F5', GRAY='9B958D';
+    const INK='2B2926', CH='3D3935', TEAL='2CD4C8', TEALD='1A9E95', AMB='C98A2E', RED='C2453D', MUT='7C766E', LINE='E4E0DB', BOX='FAF9F7', BOXB='ECE8E3', TINT='E6F7F5', GRAY='9B958D', PUR='5E3CA0', PURL='F3F0F8';
     const pres = new PptxGenJS(); pres.layout = 'LAYOUT_16x9'; pres.theme = { headFontFace:'Arial', bodyFontFace:'Arial' };
     pres.title = `Escalations Report ${D.title}`; pres.author = DECK_FOOTER;
     const W = 10, M = 0.45;
-    pres.defineSlideMaster({ title:'CONTENT', background:{ color:'FFFFFF' }, objects:[
+    const master = (title, ey) => pres.defineSlideMaster({ title, background:{ color:'FFFFFF' }, objects:[
       { rect:{ x:0, y:0, w:1.05, h:0.06, fill:{ color:TEAL } } }, { rect:{ x:1.05, y:0, w:W - 1.05, h:0.06, fill:{ color:CH } } },
       { image:{ data:logo, x:M, y:0.24, w:0.84, h:0.483 } },
       { line:{ x:1.47, y:0.27, w:0, h:0.44, line:{ color:LINE, width:0.75 } } },
-      { text:{ text:'CSC ESCALATIONS', options:{ x:1.6, y:0.22, w:4, h:0.2, fontSize:8, bold:true, color:TEALD, charSpacing:1.5, margin:0 } } },
+      { text:{ text:ey, options:{ x:1.6, y:0.22, w:4, h:0.2, fontSize:8, bold:true, color:TEALD, charSpacing:1.5, margin:0 } } },
       { text:{ text:'ESCALATIONS REVIEW', options:{ x:6.05, y:0.24, w:3.5, h:0.18, fontSize:8, color:MUT, charSpacing:1.5, align:'right', margin:0 } } },
       { text:{ text:D.title.toUpperCase(), options:{ x:5.05, y:0.42, w:4.5, h:0.18, fontSize:8, color:MUT, charSpacing:1.5, align:'right', margin:0 } } },
       { line:{ x:M, y:5.18, w:W - 2 * M, h:0, line:{ color:LINE, width:0.75 } } },
@@ -1894,13 +1946,14 @@ async function buildDeckPptx(){
       { placeholder:{ options:{ name:'title', type:'title', x:1.6, y:0.4, w:4.4, h:0.36, fontSize:20, bold:true, color:INK, margin:0, valign:'middle', align:'left' }, text:'' } },
       { placeholder:{ options:{ name:'src', type:'body', x:M, y:5.24, w:4.6, h:0.22, fontSize:8, color:GRAY, margin:0 }, text:'' } },
     ]});
+    master('CONTENT', 'CSC ESCALATIONS'); master('SUPPORT', 'ITERO SUPPORT');
     const tb = o => Object.assign({ margin:0, isTextBox:true }, o);
     const label = (s, t, x, y, w) => s.addText(t.toUpperCase(), tb({ x, y, w, h:0.2, fontSize:8, bold:true, color:MUT, charSpacing:1.5 }));
     const kpi = (s, x, y, w, col, lab, val, unit, sub) => {
       s.addShape(pres.shapes.RECTANGLE, { x, y, w, h:0.04, fill:{ color:col }, line:{ color:col, width:0 } });
       s.addText(lab.toUpperCase(), tb({ x, y:y + 0.12, w, h:0.18, fontSize:8, color:MUT, charSpacing:1.5 }));
-      s.addText([{ text:String(val), options:{ fontSize:30, color:INK } }, { text:unit ? ' ' + unit : '', options:{ fontSize:13, color:MUT } }], tb({ x, y:y + 0.3, w, h:0.52, valign:'bottom' }));
-      s.addText(clip(sub, 30), tb({ x, y:y + 0.86, w, h:0.2, fontSize:9, color:MUT }));
+      s.addText([{ text:String(val), options:{ fontSize:26, color:INK } }, { text:unit ? ' ' + unit : '', options:{ fontSize:11, color:MUT } }], tb({ x, y:y + 0.3, w, h:0.5, valign:'bottom' }));
+      s.addText(clip(sub, 44), tb({ x, y:y + 0.84, w, h:0.3, fontSize:8, color:MUT, valign:'top' }));
     };
     const hbars = (s, rows, x, y, w, o = {}) => {
       const top = Math.max(1, ...rows.map(r => r.value)), rh = o.rh || 0.36, lw = o.lw || 1.9, nw = 0.75, bw = w - lw - nw - 0.1, col = o.color || TEAL;
@@ -1917,12 +1970,11 @@ async function buildDeckPptx(){
     s.addText(D.dates, { placeholder:'src' });
     s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x:M, y:0.92, w:W - 2 * M, h:0.8, fill:{ color:BOX }, line:{ color:BOXB, width:0.75 }, rectRadius:0.08 });
     s.addText(deckLead(D), tb({ x:M + 0.2, y:0.96, w:W - 2 * M - 0.4, h:0.72, fontSize:10.5, color:INK, valign:'middle', lineSpacingMultiple:1.15 }));
-    const kw = (W - 2 * M - 4 * 0.25) / 5;
-    kpi(s, M, 1.9, kw, CH, 'Closed', n, 'tickets', D.range.short);
-    kpi(s, M + (kw + 0.25), 1.9, kw, RED, 'Open', D.open.length, 'tickets', `${D.openBiz} Business · ${D.open.length - D.openBiz} CSC`);
-    kpi(s, M + 2 * (kw + 0.25), 1.9, kw, AMB, 'Avg days to close', d1(D.avg), 'days', 'Opened to closed');
-    kpi(s, M + 3 * (kw + 0.25), 1.9, kw, TEAL, 'Within 3 days', D.durs ? pct(D.in3, D.durs) + '%' : '–', '', `${D.in3} of ${D.durs} tickets`);
-    kpi(s, M + 4 * (kw + 0.25), 1.9, kw, GRAY, 'CSAT', D.csat, 'tickets', `Customer satisfaction · ${pct(D.csat, n)}%`);
+    const KG = 0.2, kw = (W - 2 * M - 5 * KG) / 6;
+    [[CH, 'Closed', n, 'tickets', deckVsClosed(D)], [RED, 'Open', D.open.length, 'tickets', `${D.openBiz} Business · ${D.open.length - D.openBiz} CSC`],
+     [AMB, 'Avg resolution', d1(D.avg), 'days', deckVsAvg(D)], [TEAL, 'Within 3 days', D.durs ? pct(D.in3, D.durs) + '%' : '–', '', `${D.in3} of ${D.durs} tickets`],
+     [PUR, 'Avoidable', D.avoid, 'tickets', D.classed ? `${pct(D.avoid, D.classed)}% of classified cases` : 'None classified yet'],
+     [GRAY, 'CSAT', D.csat, 'tickets', `Customer satisfaction · ${pct(D.csat, n)}%`]].forEach((k, i) => kpi(s, M + i * (kw + KG), 1.9, kw, ...k));
     label(s, 'Days to close', M, 3.2, 4.6);
     s.addChart(pres.charts.BAR, [{ name:'Tickets', labels:D.buckets.map(b => b[0]), values:D.buckets.map(b => b[1]) }], { x:M - 0.05, y:3.38, w:4.75, h:1.75, barDir:'col', chartColors:[TEAL], barGapWidthPct:45,
       showValue:true, dataLabelPosition:'outEnd', dataLabelFontSize:9, dataLabelColor:INK, catAxisLabelColor:MUT, catAxisLabelFontSize:8, valAxisHidden:true, valGridLine:{ style:'none' }, catGridLine:{ style:'none' }, catAxisLineColor:LINE, showLegend:false });
@@ -1993,12 +2045,59 @@ async function buildDeckPptx(){
         y += hs.reduce((a, h) => a + h, 0) + GAP;
       });
     });
-    await pres.writeFile({ fileName:`Escalations Report ${D.title.replace(/[\/\\:,]/g, '')}.pptx` });
-  }catch(err){ console.error(err); toast('Could not create the PowerPoint. Try again.'); }
-  finally{ btn.disabled = false; }
+    // Slide 4: iTero Support annual heatmap (only when the Salesforce cases Excel has been uploaded).
+    const A = D.sup;
+    if(A && A.grid.length){
+      s = pres.addSlide({ masterName:'SUPPORT' });
+      s.addText(`${A.year} | Annual Issue Heatmap`, { placeholder:'title' });
+      s.addText(D.dates, { placeholder:'src' });
+      const nf = v => v.toLocaleString('en-US'), max = Math.max(1, ...A.grid.flatMap(r => r.v)), fullM = m => m.s.toLocaleDateString('en-US', { month:'long' });
+      // Heat colour: the purple over white at the same strength as the newsletter (a table cell has no transparency).
+      const heat = v => { const a = supHeat(v, max); return SUP_PURPLE.map(c => Math.round(255 + (c - 255) * a).toString(16).padStart(2, '0')).join('').toUpperCase(); };
+      s.addText(`Top ${A.grid.length} Technical issue categories in Salesforce, ${A.range}.`, tb({ x:M, y:0.9, w:W - 2 * M, h:0.2, fontSize:9, color:MUT }));
+      const TW = W - 2 * M, cw0 = 2.25, ctw = 0.62, cm = (TW - cw0 - ctw) / A.months.length, rh = Math.min(0.2, 2.5 / (A.grid.length + 2)), fs = A.months.length > 10 ? 7 : 7.5;
+      const hd = o => Object.assign({ fontSize:6.5, bold:true, color:MUT, align:'center', fill:{ color:'FFFFFF' } }, o);
+      const rows = [[{ text:'ISSUE CATEGORY', options:hd({ align:'left' }) }, ...A.months.map(m => ({ text:m.label.toUpperCase(), options:hd() })), { text:'TOTAL', options:hd() }]];
+      A.grid.forEach(r => rows.push([{ text:clip(r.label, 38), options:{ fontSize:fs, color:INK, fill:{ color:'FFFFFF' } } },
+        ...r.v.map(v => { const a = supHeat(v, max); return { text:v ? nf(v) : '–', options:{ fontSize:fs, align:'center', color:a > 0.42 ? 'FFFFFF' : INK, fill:{ color:heat(v) } } }; }),
+        { text:nf(r.tot), options:{ fontSize:fs, bold:true, align:'center', color:INK, fill:{ color:PURL } } }]));
+      rows.push([{ text:'Total Cases', options:{ fontSize:fs, bold:true, color:INK, fill:{ color:BOX } } }, ...A.colTot.map(v => ({ text:nf(v), options:{ fontSize:fs, bold:true, align:'center', color:INK, fill:{ color:BOX } } })),
+        { text:nf(A.all), options:{ fontSize:fs, bold:true, align:'center', color:'FFFFFF', fill:{ color:PUR } } }]);
+      s.addTable(rows, { x:M, y:1.14, w:TW, colW:[cw0, ...A.months.map(() => cm), ctw], rowH:rows.map(() => rh), border:{ type:'solid', pt:1.5, color:'FFFFFF' }, margin:[0, 0.04, 0, 0.04], valign:'middle' });
+      // Three cards under the table: year to date, top call drivers, spikes.
+      const cy = 1.14 + rows.length * rh + 0.18, ch = 5.06 - cy, gap = 0.2, w1 = 2.1, w2 = 3.25, w3 = TW - w1 - w2 - 2 * gap;
+      const card = (x, w, t) => { s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x, y:cy, w, h:ch, fill:{ color:BOX }, line:{ color:BOXB, width:0.75 }, rectRadius:0.08 });
+        s.addText(t.toUpperCase(), tb({ x:x + 0.16, y:cy + 0.1, w:w - 0.3, h:0.18, fontSize:7.5, bold:true, color:PUR, charSpacing:1.5 })); };
+      const x1 = M, x2 = M + w1 + gap, x3 = x2 + w2 + gap, inner = cy + 0.32;
+      card(x1, w1, 'Year to date');
+      s.addText([{ text:nf(A.all), options:{ fontSize:28, bold:true, color:INK } }, { text:' cases', options:{ fontSize:11, color:MUT } }], tb({ x:x1 + 0.16, y:inner, w:w1 - 0.3, h:0.45, valign:'middle' }));
+      s.addText(`Handled by the Support teams in these ${A.grid.length} Technical categories.`, tb({ x:x1 + 0.16, y:inner + 0.48, w:w1 - 0.3, h:Math.max(0.2, ch - 0.86), fontSize:8, color:MUT, valign:'top' }));
+      card(x2, w2, 'Top call drivers');
+      const top3 = A.grid.slice(0, 3), t3 = Math.max(1, ...top3.map(r => r.tot)), dh = Math.min(0.26, (ch - 0.4) / 3), lw2 = 1.35, nw2 = 0.85, bw2 = w2 - 0.32 - lw2 - nw2 - 0.1;
+      top3.forEach((r, i) => { const yy = inner + i * dh;
+        s.addText(clip(r.label, 24), tb({ x:x2 + 0.16, y:yy, w:lw2, h:dh, fontSize:8.5, color:INK, valign:'middle' }));
+        s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x:x2 + 0.16 + lw2 + 0.05, y:yy + dh / 2 - 0.05, w:bw2, h:0.1, fill:{ color:'ECE8F3' }, line:{ color:'ECE8F3', width:0 }, rectRadius:0.05 });
+        s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x:x2 + 0.16 + lw2 + 0.05, y:yy + dh / 2 - 0.05, w:Math.max(0.1, bw2 * r.tot / t3), h:0.1, fill:{ color:PUR }, line:{ color:PUR, width:0 }, rectRadius:0.05 });
+        s.addText([{ text:nf(r.tot), options:{ bold:true, color:INK } }, { text:`  ${Math.round(r.tot / A.all * 100)}%`, options:{ fontSize:7.5, color:MUT } }], tb({ x:x2 + w2 - 0.16 - nw2, y:yy, w:nw2, h:dh, fontSize:8.5, align:'right', valign:'middle' }));
+      });
+      card(x3, w3, 'Spikes');
+      const sp = A.spikes.length ? A.spikes.flatMap((x, i) => [{ text:`${x.label} · ${fullM(x.m)}`, options:{ bold:true, fontSize:8.5, color:INK, breakLine:true } },
+        { text:`${nf(x.v)} cases vs ${nf(Math.round(x.avg))} a month on average (${(x.v / x.avg).toFixed(1)}×)`, options:{ fontSize:7.5, color:MUT, breakLine:i < A.spikes.length - 1 } }])
+        : [{ text:'No category spiked this year (a month at 1.5 times its average).', options:{ fontSize:8, color:MUT } }];
+      s.addText(sp, tb({ x:x3 + 0.16, y:inner, w:w3 - 0.3, h:ch - 0.4, valign:'top', lineSpacingMultiple:1.05 }));
+    }
+    const fileName = `Escalations Report ${D.title.replace(/[\/\\:,]/g, '')}.pptx`;
+    if(doc === document) await pres.writeFile({ fileName });
+    else {
+      const blob = await pres.write({ outputType:'blob' }), a = doc.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = fileName; doc.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    }
+  }catch(err){ console.error(err); if(doc === document) toast('Could not create the PowerPoint. Try again.'); else doc.defaultView.alert('Could not create the PowerPoint. Try again.'); }
+  finally{ btn.disabled = false; if(doc !== document) btn.textContent = label; }
 }
 // The report page around the pages: print styles, the top bar and the PDF download. Shared by Escalations and White Glove.
-function reportDoc(title, pages, autoDownload, portrait = false){
+function reportDoc(title, pages, autoDownload, portrait = false, pptx = false){
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>${esc(title)}</title><style>
   @page{ size: letter ${portrait ? 'portrait' : 'landscape'}; margin: 0; }
   *{ box-sizing:border-box; -webkit-print-color-adjust:exact; print-color-adjust:exact; }
@@ -2066,7 +2165,7 @@ function reportDoc(title, pages, autoDownload, portrait = false){
   body.pdf{ background:#fff; } body.pdf .bar{ display:none; } body.pdf .page{ margin:0; box-shadow:none; break-after:auto; min-height:calc(8.5in - 2px); } body.pdf .page + .page{ break-before:page; }
   ${portrait ? 'body.pdf .page{ min-height:calc(11in - 2px); }' : ''}
   </style><link rel="preconnect" href="https://fonts.googleapis.com"><link id="fontcss" rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" media="print" onload="this.media='all'"></head><body>
-  <div class="bar"><span>${esc(title)}</span><button class="primary" id="dl" onclick="makePdf()">Download PDF</button><button onclick="window.print()">Print</button></div>
+  <div class="bar"><span>${esc(title)}</span>${pptx ? '<button class="primary" id="pp" onclick="makePptx(this)">Download PowerPoint</button>' : ''}<button${pptx ? '' : ' class="primary"'} id="dl" onclick="makePdf()">Download PDF</button><button onclick="window.print()">Print</button></div>
   <div id="pages">${pages}</div>
   <script>
   // Draws the pages straight into a PDF file, letter size landscape. The PDF library loads the first time it is needed.
@@ -2089,6 +2188,11 @@ function reportDoc(title, pages, autoDownload, portrait = false){
     finally{ document.body.classList.remove('pdf'); btn.disabled = false; btn.textContent = 'Download PDF'; }
   }
   ${autoDownload ? "window.addEventListener('load', makePdf);" : ''}
+  // PowerPoint preview: the file is made by the tracker tab that opened this one, and saved from here.
+  function makePptx(btn){
+    if(window.opener && !window.opener.closed && window.opener.buildDeckPptx) window.opener.buildDeckPptx(document, btn);
+    else alert('The Escalations tracker tab was closed. Open the PowerPoint again from the tracker.');
+  }
   <\/script>
   </body></html>`;
 }
@@ -2325,7 +2429,8 @@ function openReport(html){
 }
 // Download: the same report drawn in a hidden frame and saved as a PDF, without opening it.
 $('btnPdfReport').addEventListener('click', ()=> openReport(buildDeckHtml()));
-$('btnPptx').addEventListener('click', buildDeckPptx);
+// PowerPoint: opens the slides first to preview them, with a Download PowerPoint button on top.
+$('btnPptx').addEventListener('click', ()=> openReport(buildDeckHtml(true)));
 
 /* ---------- Export ---------- */
 function exportRows(rows, name){
