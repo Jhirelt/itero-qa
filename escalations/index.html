@@ -1349,6 +1349,12 @@ $('supFile').addEventListener('change', async () => {
 let HEAT = null;   // { head, rows, rma } as exported
 // RMA: any part replacement (DOA, PPC, Wand, PPC & Wand or another part), user rule.
 const isRma = t => /^part replacement/i.test(t._sp.solution || '');
+// Repeat replacements: closed with a part replacement on a unit that already had one before (ticket question
+// "Was there a previous replacement?"). `asked` = replacements where the question was answered; 0 means no data yet.
+function repeatRepl(closed){
+  const repl = closed.filter(isRma), asked = repl.filter(t => t._sp.details.prevrepl), yes = asked.filter(t => t._sp.details.prevrepl === 'Yes');
+  return { n: yes.length, asked: asked.length, repl: repl.length, tickets: yes };
+}
 const rmaType = t => (t._sp.solution || '').replace(/^part replacement\s*[–-]?\s*/i, '').replace(/\s*\|.*$/, '').trim() || 'Part';
 function renderHeatmap(){
   const end = addDays(bounds(PERIOD, ANCHOR)[1], -1), first = firstClosed();
@@ -1699,6 +1705,7 @@ function reportData(){
     avoid: stories.filter(x => x.avoidable).length,
     parts: closed.filter(isPart).length,
     csat: closed.filter(isCsat).length,
+    rep: repeatRepl(closed),
   };
 }
 
@@ -1801,7 +1808,7 @@ function deckData(){
             doaOrigin: closed.filter(t => t._sp.details.origin === 'Replacement arrived faulty (DOA)').length },
     groups, withOrigin,
     // From the newsletter: the previous period of the same length and the avoidable count.
-    prev: R.prev, pw: PERIOD_WORD[PERIOD], avoid: R.avoid, classed: R.valid + R.avoid,
+    prev: R.prev, pw: PERIOD_WORD[PERIOD], avoid: R.avoid, classed: R.valid + R.avoid, rep: R.rep,
     // iTero Support annual heatmap (4th page): top 12 Technical categories, January to the month the period ends in.
     sup: SUP_CASES.some(r => r._d) ? supAnnual(addDays(R.e, -1), r => supKind(r.label) === 'Technical', 12) : null,
   };
@@ -1815,7 +1822,7 @@ function deckLead(D){
   const causes = !lead.length ? '' : lead.length === 1 ? `${lead[0]} was the leading root cause` : lead.length <= 3 ? `${lead.slice(0, -1).join(', ')} and ${lead[lead.length - 1]} were the leading root causes` : `${lead.length} root causes were tied at the top`;
   const dp = D.n - D.prev.n, vs = D.prev.n ? `, ${dp === 0 ? 'the same as' : `${word(Math.abs(dp))} ${dp > 0 ? 'more than' : 'fewer than'}`} the previous ${D.pw}` : '';
   return [`${cap(word(D.n))} ${D.n === 1 ? 'escalation was' : 'escalations were'} closed${vs}${D.avg != null ? `, taking ${d1(D.avg)} days on average to resolve; ${word(D.in3)} of them (${pct(D.in3, D.durs)}%) ${D.in3 === 1 ? 'was' : 'were'} closed within three days` : ''}.`,
-    D.repl.total ? `Part replacements resolved ${word(D.repl.total)} ${D.repl.total === 1 ? 'case' : 'cases'} (${pct(D.repl.total, D.n)}%)${causes ? `, and ${causes}` : ''}.` : causes ? `${cap(causes)}.` : '',
+    D.repl.total ? `Part replacements resolved ${word(D.repl.total)} ${D.repl.total === 1 ? 'case' : 'cases'} (${pct(D.repl.total, D.n)}%)${D.rep.asked ? `, ${D.rep.n ? word(D.rep.n) : 'none'} of them on a unit replaced before` : ''}${causes ? `, and ${causes}` : ''}.` : causes ? `${cap(causes)}.` : '',
     `${D.avoid ? `${cap(word(D.avoid))} ${D.avoid === 1 ? 'case was' : 'cases were'} classified as avoidable, and ${D.open.length ? word(D.open.length) : 'no'}` : D.open.length ? cap(word(D.open.length)) : 'No'} ${D.open.length === 1 ? 'escalation remains' : 'escalations remain'} open.`].filter(Boolean).join(' ');
 }
 // Cuts a label to a length that fits its box, at a word break.
@@ -1849,7 +1856,7 @@ function deckPagesHtml(D, opts = {}){
   const cell = (l, v, f, cls = '') => `<div class="rc ${cls}"><div class="rl">${esc(l)}</div><div class="rv">${v}</div><div class="rf">${esc(f)}</div></div>`;
   const solTop = D.sols.slice(0, 7), solRest = D.sols.length - solTop.length;
   const p2 = `<section class="page dk">${head('Root Causes & Solutions')}<div class="db">
-    <div class="rep"><div class="rt"><div class="kl">Part replacements</div><div class="big">${R.total}<small>replacements</small></div><div class="kf">${pct(R.total, n)}% of the ${n} closed escalations</div></div>
+    <div class="rep"><div class="rt"><div class="kl">Part replacements</div><div class="big">${R.total}<small>replacements</small></div><div class="kf">${pct(R.total, n)}% of the ${n} closed escalations</div>${D.rep.asked ? `<div class="kf rp">${D.rep.n} repeat ${D.rep.n === 1 ? 'replacement' : 'replacements'} (${pct(D.rep.n, D.rep.asked)}%): the unit had a replacement before</div>` : ''}</div>
       ${cell('Full unit', R.full, 'PPC & Wand', 'ct')}${cell('PPC only', R.ppc, 'Scanner PC')}${cell('Wand only', R.wand, 'Wand / cable')}${cell('Wheelstand', R.wheel, 'Cart stand')}${cell('DOA', R.doa, `${R.doaOrigin} ${R.doaOrigin === 1 ? 'case' : 'cases'} came from a faulty replacement`, 'cr')}</div>
     <div class="two"><div><h2>Top 5 root causes</h2>${bars(D.top, n, 'dark')}${D.tieNote ? `<p class="note">${esc(D.tieNote)}</p>` : ''}</div>
       <div><h2>Solutions provided</h2>${bars(solTop.map(r => ({ label: shortSol(r.label), value: r.value })), n)}${solRest > 0 ? `<p class="note">+${solRest} other ${solRest === 1 ? 'solution' : 'solutions'} with fewer tickets.</p>` : ''}</div></div>
@@ -1884,7 +1891,7 @@ function deckPagesHtml(D, opts = {}){
   .dk .rep{ display:grid; grid-template-columns:1.9fr repeat(5,1fr); gap:12px; background:#faf9f7; border:1px solid #ece8e3; border-radius:10px; padding:18px 20px; margin-bottom:40px; }
   .dk .big{ font-size:46px; font-weight:600; color:#2b2926; line-height:1.1; margin:4px 0; }
   .dk .rc{ background:#fff; border:1px solid #ece8e3; border-radius:8px; padding:10px 12px; } .dk .rl{ font-size:8.5px; font-weight:600; letter-spacing:1px; text-transform:uppercase; color:#7c766e; } .dk .rc{ text-align:left; } .dk .rc.ct .rl{ color:#1a9e95; } .dk .rc.cr .rl{ color:#c2453d; }
-  .dk .rv{ font-size:28px; font-weight:600; margin:4px 0 2px; } .dk .rf{ font-size:9px; color:#7c766e; line-height:1.35; }
+  .dk .kf.rp{ color:#c2453d; font-weight:600; margin-top:4px; } .dk .rv{ font-size:28px; font-weight:600; margin:4px 0 2px; } .dk .rf{ font-size:9px; color:#7c766e; line-height:1.35; }
   .dk .hb{ width:100%; border-collapse:collapse; } .dk .hb td{ padding:12px 0; vertical-align:middle; } .dk .hb .l{ width:44%; font-size:13px; }
   .dk .hb .b{ padding:0 12px; } .dk .tr{ display:block; height:11px; border-radius:6px; background:#f0ede9; overflow:hidden; } .dk .fl{ display:block; height:11px; border-radius:6px; background:#2cd4c8; } .dk .hb.dark .fl{ background:#3d3935; }
   .dk .hb .v{ width:62px; text-align:right; white-space:nowrap; } .dk .hb .v b{ font-size:12px; } .dk .hb .v i{ font-style:normal; font-size:9px; color:#7c766e; margin-left:6px; }
@@ -2011,7 +2018,9 @@ async function buildDeckPptx(doc = document, btn = $('btnPptx')){
     s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x:M, y:0.95, w:W - 2 * M, h:1.3, fill:{ color:BOX }, line:{ color:BOXB, width:0.75 }, rectRadius:0.08 });
     label(s, 'Part replacements', M + 0.25, 1.07, 3);
     s.addText([{ text:String(RP.total), options:{ fontSize:40, bold:true, color:INK } }, { text:'  replacements', options:{ fontSize:13, color:MUT } }], tb({ x:M + 0.25, y:1.3, w:2.6, h:0.6, valign:'bottom' }));
-    s.addText(`${pct(RP.total, n)}% of the ${n} closed escalations`, tb({ x:M + 0.25, y:1.92, w:2.6, h:0.2, fontSize:9, color:MUT }));
+    s.addText(`${pct(RP.total, n)}% of the ${n} closed escalations`, tb({ x:M + 0.25, y:D.rep.asked ? 1.84 : 1.92, w:2.6, h:0.18, fontSize:9, color:MUT }));
+    // Repeat replacements: the unit already had a replacement before (answered on the ticket).
+    if(D.rep.asked) s.addText(`${D.rep.n} ${D.rep.n === 1 ? 'repeat' : 'repeats'} (${pct(D.rep.n, D.rep.asked)}%): unit replaced before`, tb({ x:M + 0.25, y:2.02, w:2.45, h:0.18, fontSize:8.5, bold:true, color:RED }));
     const cells = [['Full unit', RP.full, 'PPC & Wand', TEALD], ['PPC only', RP.ppc, 'Scanner PC', MUT], ['Wand only', RP.wand, 'Wand / cable', MUT], ['Wheelstand', RP.wheel, 'Cart stand', MUT],
       ['DOA', RP.doa, `${RP.doaOrigin} ${RP.doaOrigin === 1 ? 'case' : 'cases'} came from a faulty replacement`, RED]];
     const cx0 = 3.25, cw = (W - M - 0.2 - cx0 - 4 * 0.15) / 5;
@@ -2334,6 +2343,7 @@ function buildNewsletterHtml(autoDownload = false, pick = null){
     `${cap(word(n))} escalations were closed ${monthly ? 'in ' : ''}${when}${prev.n ? `, ${d === 0 ? 'the same as' : `${word(Math.abs(d))} ${d > 0 ? 'more than' : 'fewer than'}`} ${pmName}` : ''}.`,
     cur.avg != null ? `They took ${d1(cur.avg)} days on average to resolve, and ${word(cur.in3)} of the ${word(cur.durs.length)} were closed within three days.` : '',
     types[0] ? `${types[0].label} accounted for ${pct(types[0].value, n)}% of the volume${sols[0] ? `, and ${sols[0].label} was the most common resolution` : ''}.` : '',
+    R.rep.asked ? `${R.rep.n ? `${cap(word(R.rep.n))} of the ${word(R.rep.asked)} part replacements ${R.rep.n === 1 ? 'was a repeat' : 'were repeats'} on a unit that had been replaced before` : `None of the ${word(R.rep.asked)} part replacements was on a unit replaced before`}.` : '',
     `${cap(word(R.avoid))} ${R.avoid === 1 ? 'case was' : 'cases were'} classified as avoidable, and ${word(open.length)} ${open.length === 1 ? 'escalation remains' : 'escalations remain'} open.`,
   ].filter(Boolean).join(' ');
   const css = `<style>
@@ -2350,7 +2360,7 @@ function buildNewsletterHtml(autoDownload = false, pick = null){
   .nl .issue{ align-self:flex-start; text-align:right; font-size:7.5px; font-weight:600; letter-spacing:1.4px; text-transform:uppercase; color:#9b958d; line-height:1.7; padding-top:3px; }
   .nl .body{ padding:0 44px; flex:1; }
   .nl .lead{ font-size:11.5px; line-height:1.6; color:#3d3935; margin:4px 0 20px; padding:14px 18px; background:#faf9f7; border:1px solid #ece8e3; border-left:3px solid #2cd4c8; border-radius:8px; }
-  .nl .kpis{ display:grid; grid-template-columns:repeat(4,1fr); gap:12px; margin-bottom:22px; }
+  .nl .kpis{ display:grid; grid-template-columns:repeat(auto-fit,minmax(0,1fr)); gap:12px; margin-bottom:22px; }
   .nl .kpi{ border-top:2px solid #3d3935; padding-top:9px; }
   .nl .kpi.t{ border-color:#2cd4c8; }
   .nl .kpi.a{ border-color:#c98a2e; }
@@ -2422,6 +2432,7 @@ function buildNewsletterHtml(autoDownload = false, pick = null){
       <div class="kpi a"><div class="kl">Avg resolution</div><div class="kv">${cur.avg == null ? '–' : d1(cur.avg)}<small>days</small></div><div class="kf">${prev.avg == null ? '&nbsp;' : `${esc(pmName)}: ${d1(prev.avg)} days`}</div></div>
       <div class="kpi t"><div class="kl">Closed within 3 days</div><div class="kv">${pct(cur.in3, cur.durs.length)}%</div><div class="kf">${cur.in3} of ${cur.durs.length} tickets</div></div>
       <div class="kpi kr"><div class="kl">Avoidable</div><div class="kv">${R.avoid}</div><div class="kf">${pct(R.avoid, R.valid + R.avoid)}% of classified cases</div></div>
+      ${R.rep.asked ? `<div class="kpi kr"><div class="kl">Repeat replacements</div><div class="kv">${R.rep.n}</div><div class="kf">${pct(R.rep.n, R.rep.asked)}% of ${R.rep.asked} replacements · unit replaced before</div></div>` : ''}
     </div>
     ${breakdown()}
     <div class="cols">
