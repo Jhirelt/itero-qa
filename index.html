@@ -1451,7 +1451,24 @@
 
   /* ---------- Quick notes ---------- */
   .cfg-hint{ font-size:12px; color:var(--text-dim); margin:0 0 8px; }
-  body:not(.is-admin) #cfgNames .name-chip button{ display:none; }
+  .cfg-regions{ display:flex; flex-direction:column; gap:8px; margin-bottom:10px; }
+  .cfg-region{ border:1px solid var(--border); border-radius:var(--radius-sm); background:var(--bg-elev-2); overflow:hidden; }
+  .cfg-region-head{ width:100%; display:flex; align-items:center; gap:8px; background:none; border:none; color:var(--text); padding:10px 12px; cursor:pointer; font-size:12.5px; font-weight:800; letter-spacing:.5px; text-align:left; }
+  .cfg-region-head:hover{ background:var(--bg-elev); }
+  .cfg-region-head .chev{ width:14px; height:14px; color:var(--text-dim); transition:transform .2s ease; }
+  .cfg-region.open .cfg-region-head .chev{ transform:rotate(90deg); }
+  .cfg-region-head em{ font-style:normal; font-weight:600; color:var(--text-faint); letter-spacing:0; margin-left:auto; }
+  .cfg-region-list{ border-top:1px solid var(--border); padding:4px 0; max-height:420px; overflow:auto; }
+  .cfg-agent-item{ display:flex; align-items:center; gap:6px; padding:5px 12px; font-size:12.5px; }
+  .cfg-agent-item:hover{ background:var(--bg-elev); }
+  .cfg-agent-item .nm{ flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .cfg-agent-item button{ background:none; border:1px solid transparent; color:var(--text-faint); cursor:pointer; display:flex; align-items:center; padding:4px; border-radius:6px; font-size:11px; font-weight:700; }
+  .cfg-agent-item button:hover{ color:var(--text); border-color:var(--border); }
+  .cfg-agent-item button svg{ width:13px; height:13px; }
+  .cfg-agent-item button[data-name-delete]:hover, .cfg-agent-item button.confirm{ color:#fff; background:var(--no); border-color:var(--no); padding:4px 8px; }
+  .cfg-agent-item button[data-name-delete]:not(.confirm):hover{ background:none; color:var(--no); padding:4px; }
+  .cfg-agent-item input.cfg-agent-rename{ flex:1 1 auto; padding:5px 8px; border-radius:6px; border:1px solid var(--accent); background:var(--bg); color:var(--text); font-size:12.5px; outline:none; }
+  .cfg-agent-item button[data-name-save]{ color:var(--yes); }
   .quick-notes textarea{ width:100%; min-height:110px; resize:vertical; box-sizing:border-box; padding:9px 10px; border-radius:var(--radius-sm); border:1px solid var(--border); background:var(--bg-elev-2); color:var(--text); font:inherit; font-size:12.5px; line-height:1.45; outline:none; }
   .quick-notes textarea:focus{ border-color:var(--accent); }
   .qn-clear{ background:none; border:none; color:var(--text-faint); font-size:11.5px; cursor:pointer; padding:0; }
@@ -2130,7 +2147,7 @@ iVBORw0KGgoAAAANSUhEUgAAAgAAAADaCAYAAADQQvqaAAAfH0lEQVR4nO3deZRkVZXv8e+uYiommYtJ
       </div>
     </div>
 
-    <div class="cfg-block admin-only">
+    <div class="cfg-block" id="cfgRolesBlock">
       <h4>Agent roles</h4>
       <p style="font-size:12px; color:var(--text-dim); margin:0 0 6px;">The order is the hierarchy used to sort agents by role (use ▲ to move one up). Pick a color to show agents with that role in that color.</p>
       <div class="cfg-names" id="cfgRoles"></div>
@@ -2941,16 +2958,11 @@ const DEFAULT_ITEM_TEMPLATE = `{{icon}} {{text}}{{pts}}`;
 const DEFAULT_SUPERVISORS = ['Joffrey Arroyo', 'Lester Brown'];
 const DEFAULT_ROLES = [
   { name: 'SME', color: 'purple' }, { name: 'SME/POD', color: '' }, { name: 'ESC', color: '' }, { name: 'TSA', color: '' },
-  { name: 'Nesting', color: 'amber' },
 ];
-// Agents in Nesting are new hires in training: they always sit together at the
-// bottom of the monthly tables under their own divider row.
-const NESTING_ROLE = 'Nesting';
-function isNesting(agent){ return !!agent && String(agent.role || '').trim().toLowerCase() === NESTING_ROLE.toLowerCase(); }
-// Nesting is a built-in role: configs saved before it existed get it added.
-function withNestingRole(roles){
-  return roles.some(r=> r.name.toLowerCase() === NESTING_ROLE.toLowerCase()) ? roles : roles.concat([{ name: NESTING_ROLE, color: 'amber' }]);
-}
+// Agents in nesting (new hires in training, role "NEST" / "Nesting" in
+// Configuration) always sit together at the bottom of the monthly tables
+// under their own divider row.
+function isNesting(agent){ return !!agent && /^nest/i.test(String(agent.role || '').trim()); }
 
 let CONFIG = null;
 let ANSWERS = {};
@@ -3525,7 +3537,6 @@ async function loadConfig(){
       if(Array.isArray(stored.roles)){
         CONFIG.roles = stored.roles.filter(r=> r && typeof r.name === 'string' && r.name.trim())
           .map(r=> ({ name: r.name.trim(), color: roleColorKey(r) }));
-        CONFIG.roles = withNestingRole(CONFIG.roles);
       }
       if(Array.isArray(stored.focusPoints)){
         CONFIG.focusPoints = sortFocusPoints(stored.focusPoints.filter(f=> typeof f === 'string').map(focusName));
@@ -3584,9 +3595,9 @@ async function saveConfig(){
     });
     if(!isAdminUser()){
       // Evaluators change the rubrics and focus points; the rest stays as the admin left it.
-      const { error } = await supabaseClient.rpc('save_shared_rubrics', { patch: {
-        items: itemsForSave(), order: CONFIG.order, focusPoints: CONFIG.focusPoints, criteriaSeed: CONFIG.criteriaSeed,
-      } });
+      const patch = { items: itemsForSave(), order: CONFIG.order, focusPoints: CONFIG.focusPoints, criteriaSeed: CONFIG.criteriaSeed };
+      if(canManageAgents()) patch.roles = CONFIG.roles;
+      const { error } = await supabaseClient.rpc('save_shared_rubrics', { patch });
       if(error) throw error;
       CONFIG_SAVED_SNAPSHOT = configSnapshot();
       return true;
@@ -4072,18 +4083,106 @@ function setupAutocomplete(){
 /* ============================================================
    RENDER — Configuration tab
    ============================================================ */
+// Admin and evaluators can rename, remove and manage roles; the shared backup account can't.
+function canManageAgents(){
+  return !!CURRENT_USER && isStaffUser() && !CURRENT_USER.shared_account;
+}
+// Agent names in Configuration: one collapsible group per region (NA / CALA),
+// agents A-Z inside, each with rename and remove.
+const CFG_NAMES_OPEN = new Set();
+let CFG_NAME_EDIT = null;     // agent id being renamed
+let CFG_NAME_DELETE = null;   // agent id waiting for the second click on Remove
+const PENCIL_SVG = '<svg viewBox="0 0 24 24" fill="none"><path d="M4 20h4L19 9l-4-4L4 16v4z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>';
+const X_SVG = '<svg viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>';
+const CHECK_SVG = '<svg viewBox="0 0 24 24" fill="none"><path d="M5 12.5l4.5 4.5L19 7" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 function renderConfigNames(){
   const wrap = document.getElementById('cfgNames');
-  wrap.innerHTML = '';
   const list = (AGENTS_LIST_CACHE && AGENTS_LIST_CACHE.length) ? AGENTS_LIST_CACHE : CONFIG.names.map(n=> ({ id: null, name: n }));
-  list.forEach(agent=>{
-    const chip = document.createElement('div');
-    chip.className = 'name-chip';
-    chip.innerHTML = `<span>${agent.id ? '<span class="team-tag">' + teamOf(agent) + '</span>' : ''}${escapeHtml(agent.name)}</span><button title="Remove"><svg viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>`;
-    chip.querySelector('button').addEventListener('click', ()=> removeAgentFromDatabase(agent));
-    wrap.appendChild(chip);
-  });
+  const canEdit = canManageAgents();
+  const regions = ['NA', 'CALA'].map(team=> ({ team, agents: list.filter(a=> teamOf(a) === team).sort((a, b)=> a.name.localeCompare(b.name)) }));
+  wrap.className = 'cfg-regions';
+  wrap.innerHTML = regions.map(({ team, agents })=>{
+    const open = CFG_NAMES_OPEN.has(team);
+    return '<div class="cfg-region' + (open ? ' open' : '') + '">' +
+      '<button type="button" class="cfg-region-head" data-region="' + team + '"><svg class="chev" viewBox="0 0 24 24" fill="none"><path d="M9 6l6 6-6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
+      '<span>' + team + '</span><em>' + agents.length + ' agent' + (agents.length === 1 ? '' : 's') + '</em></button>' +
+      (open ? '<div class="cfg-region-list">' + (agents.map(a=>{
+        const id = escapeHtml(a.id || '');
+        if(CFG_NAME_EDIT && a.id === CFG_NAME_EDIT){
+          return '<div class="cfg-agent-item editing" data-agent-id="' + id + '"><input class="cfg-agent-rename" value="' + escapeHtml(a.name) + '" maxlength="120">' +
+            '<button type="button" data-name-save title="Save name">' + CHECK_SVG + '</button><button type="button" data-name-cancel title="Cancel">' + X_SVG + '</button></div>';
+        }
+        const confirming = CFG_NAME_DELETE && a.id === CFG_NAME_DELETE;
+        return '<div class="cfg-agent-item" data-agent-id="' + id + '"><span class="nm">' + (a.id ? agentNameHtml(a) : escapeHtml(a.name)) + '</span>' +
+          (canEdit && a.id ? '<button type="button" data-name-edit title="Edit name">' + PENCIL_SVG + '</button>' +
+            '<button type="button" data-name-delete class="' + (confirming ? 'confirm' : '') + '" title="Remove">' + (confirming ? 'Remove?' : X_SVG) + '</button>' : '') +
+          '</div>';
+      }).join('') || '<div class="extras-empty">No agents in ' + team + ' yet.</div>') + '</div>' : '') +
+    '</div>';
+  }).join('');
+  const inp = wrap.querySelector('.cfg-agent-rename');
+  if(inp && document.activeElement !== inp){ inp.focus(); inp.select(); }
 }
+
+async function renameAgent(agentId, value){
+  const agent = (AGENTS_LIST_CACHE || []).find(a=> a.id === agentId);
+  const name = String(value || '').trim().replace(/\s+/g, ' ');
+  if(!agent) return;
+  if(!name){ showToast('Write a name'); return; }
+  if(name === agent.name){ CFG_NAME_EDIT = null; renderConfigNames(); return; }
+  if((AGENTS_LIST_CACHE || []).some(a=> a.id !== agentId && a.name.toLowerCase() === name.toLowerCase())){
+    showToast(name + ' is already in the list'); return;
+  }
+  const { error } = await supabaseClient.from('agents').update({ name }).eq('id', agentId);
+  if(error){
+    console.error('Could not rename agent', error);
+    showToast('Could not save the name: ' + (error.message || 'unknown error'));
+    return;
+  }
+  const old = agent.name;
+  agent.name = name;
+  AGENTS_LIST_CACHE.sort((a, b)=> a.name.localeCompare(b.name));
+  CONFIG.names = AGENTS_LIST_CACHE.map(a=> a.name);
+  CFG_NAME_EDIT = null;
+  renderConfigNames();
+  renderAgentsSelect();
+  if(LAST_GRID){
+    (LAST_GRID.evals || []).forEach(e=>{ if(e.agent_id === agentId && e.agents) e.agents.name = name; });
+    rerenderGrid();
+  }
+  showToast('"' + old + '" renamed to "' + name + '"');
+}
+
+document.getElementById('cfgNames').addEventListener('click', (e)=>{
+  const head = e.target.closest('[data-region]');
+  if(head){
+    const t = head.dataset.region;
+    if(CFG_NAMES_OPEN.has(t)) CFG_NAMES_OPEN.delete(t); else CFG_NAMES_OPEN.add(t);
+    renderConfigNames();
+    return;
+  }
+  const row = e.target.closest('.cfg-agent-item');
+  if(!row) return;
+  const id = row.dataset.agentId;
+  if(e.target.closest('[data-name-edit]')){ CFG_NAME_EDIT = id; CFG_NAME_DELETE = null; renderConfigNames(); return; }
+  if(e.target.closest('[data-name-cancel]')){ CFG_NAME_EDIT = null; renderConfigNames(); return; }
+  if(e.target.closest('[data-name-save]')){ renameAgent(id, row.querySelector('.cfg-agent-rename').value); return; }
+  if(e.target.closest('[data-name-delete]')){
+    // Two clicks: the first turns the button into "Remove?".
+    if(CFG_NAME_DELETE !== id){ CFG_NAME_DELETE = id; renderConfigNames(); return; }
+    CFG_NAME_DELETE = null;
+    const agent = (AGENTS_LIST_CACHE || []).find(a=> a.id === id);
+    if(agent) removeAgentFromDatabase(agent);
+  }
+});
+document.getElementById('cfgNames').addEventListener('keydown', (e)=>{
+  if(!e.target.classList.contains('cfg-agent-rename')) return;
+  if(e.key === 'Enter'){ e.preventDefault(); renameAgent(e.target.closest('.cfg-agent-item').dataset.agentId, e.target.value); }
+  if(e.key === 'Escape'){ CFG_NAME_EDIT = null; renderConfigNames(); }
+});
+document.addEventListener('click', (e)=>{
+  if(CFG_NAME_DELETE && !e.target.closest('[data-name-delete]')){ CFG_NAME_DELETE = null; renderConfigNames(); }
+});
 
 function renderConfigFocusPoints(){
   const wrap = document.getElementById('cfgFocusPoints');
@@ -4114,6 +4213,8 @@ document.getElementById('cfgFocusPoints').addEventListener('click', (e)=>{
 });
 
 function renderConfigPeople(){
+  // Admin and evaluators manage roles; the shared backup account does not.
+  document.getElementById('cfgRolesBlock').style.display = canManageAgents() ? '' : 'none';
   const sup = document.getElementById('cfgSupervisors');
   sup.innerHTML = CONFIG.supervisors.map((n, i)=> '<div class="name-chip"><span>' + escapeHtml(n) + '</span>' +
     '<button data-sup="' + i + '" title="Remove"><svg viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button></div>').join('') ||
@@ -4124,7 +4225,7 @@ function renderConfigPeople(){
     '<span class="role-badge' + roleColorClass(r) + '">' + escapeHtml(r.name) + '</span>' +
     '<span class="role-swatches">' + [''].concat(ROLE_COLORS).map(c=>
       '<button type="button" class="role-swatch ' + (c ? 'role-' + c : 'none') + (roleColorKey(r) === c ? ' on' : '') + '" data-role-color="' + i + '" data-color="' + c + '" title="' + (c ? c[0].toUpperCase() + c.slice(1) : 'No color') + '"></button>').join('') + '</span>' +
-    (r.name.toLowerCase() === NESTING_ROLE.toLowerCase() ? '' : '<button data-role="' + i + '" title="Remove"><svg viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>') + '</div>').join('') ||
+    '<button data-role="' + i + '" title="Remove"><svg viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button></div>').join('') ||
     '<div class="extras-empty">No roles yet.</div>';
 }
 
@@ -4578,7 +4679,7 @@ function supervisorGroups(agents){
       out.set(a.id, { label: key || 'No supervisor', count: rest.filter(x=> (x.supervisor || '') === key).length });
     });
   }
-  if(nesting.length) out.set(nesting[0].id, { label: NESTING_ROLE, count: nesting.length, nesting: true });
+  if(nesting.length) out.set(nesting[0].id, { label: String(nesting[0].role).trim(), count: nesting.length, nesting: true });
   return out;
 }
 
@@ -4678,7 +4779,6 @@ async function syncConfigNamesFromDatabase(){
 
 async function removeAgentFromDatabase(agent){
   if(!agent.id){ showToast('Not connected to the database.'); return; }
-  if(!confirm('Remove "' + agent.name + '" from the agent list?')) return;
   try{
     const { error } = await supabaseClient.from('agents').delete().eq('id', agent.id);
     if(error) throw error;
@@ -5599,6 +5699,7 @@ async function init(){
       AGENTS_LIST_CACHE.push(data);
       AGENTS_LIST_CACHE.sort((a, b)=> a.name.localeCompare(b.name));
       CONFIG.names = AGENTS_LIST_CACHE.map(a=> a.name);
+      CFG_NAMES_OPEN.add(teamOf(data));
       renderConfigNames();
       renderAgentsSelect();
       input.value = '';
