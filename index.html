@@ -1488,6 +1488,8 @@
     text-align:left; padding:7px 12px; font-size:11px; font-weight:800; text-transform:uppercase; letter-spacing:.6px;
     color:var(--accent); background:var(--bg-elev-2); border-left:3px solid var(--accent); cursor:default;
   }
+  .monthly-table tr.group-row.nesting td{ color:#fbbf24; border-left-color:#fbbf24; }
+  html[data-theme="light"] .monthly-table tr.group-row.nesting td{ color:#b45309; border-left-color:#b45309; }
   .monthly-table tr.group-row td span{ color:var(--text-faint); font-weight:700; margin-left:8px; text-transform:none; letter-spacing:0; }
   /* ---------- NA / CALA team switch ---------- */
   .view-switch{ display:inline-flex; align-items:center; gap:2px; padding:3px; border-radius:999px; border:1px solid var(--border); background:var(--bg-elev-2); }
@@ -2939,7 +2941,16 @@ const DEFAULT_ITEM_TEMPLATE = `{{icon}} {{text}}{{pts}}`;
 const DEFAULT_SUPERVISORS = ['Joffrey Arroyo', 'Lester Brown'];
 const DEFAULT_ROLES = [
   { name: 'SME', color: 'purple' }, { name: 'SME/POD', color: '' }, { name: 'ESC', color: '' }, { name: 'TSA', color: '' },
+  { name: 'Nesting', color: 'amber' },
 ];
+// Agents in Nesting are new hires in training: they always sit together at the
+// bottom of the monthly tables under their own divider row.
+const NESTING_ROLE = 'Nesting';
+function isNesting(agent){ return !!agent && String(agent.role || '').trim().toLowerCase() === NESTING_ROLE.toLowerCase(); }
+// Nesting is a built-in role: configs saved before it existed get it added.
+function withNestingRole(roles){
+  return roles.some(r=> r.name.toLowerCase() === NESTING_ROLE.toLowerCase()) ? roles : roles.concat([{ name: NESTING_ROLE, color: 'amber' }]);
+}
 
 let CONFIG = null;
 let ANSWERS = {};
@@ -3514,6 +3525,7 @@ async function loadConfig(){
       if(Array.isArray(stored.roles)){
         CONFIG.roles = stored.roles.filter(r=> r && typeof r.name === 'string' && r.name.trim())
           .map(r=> ({ name: r.name.trim(), color: roleColorKey(r) }));
+        CONFIG.roles = withNestingRole(CONFIG.roles);
       }
       if(Array.isArray(stored.focusPoints)){
         CONFIG.focusPoints = sortFocusPoints(stored.focusPoints.filter(f=> typeof f === 'string').map(focusName));
@@ -4112,7 +4124,7 @@ function renderConfigPeople(){
     '<span class="role-badge' + roleColorClass(r) + '">' + escapeHtml(r.name) + '</span>' +
     '<span class="role-swatches">' + [''].concat(ROLE_COLORS).map(c=>
       '<button type="button" class="role-swatch ' + (c ? 'role-' + c : 'none') + (roleColorKey(r) === c ? ' on' : '') + '" data-role-color="' + i + '" data-color="' + c + '" title="' + (c ? c[0].toUpperCase() + c.slice(1) : 'No color') + '"></button>').join('') + '</span>' +
-    '<button data-role="' + i + '" title="Remove"><svg viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button></div>').join('') ||
+    (r.name.toLowerCase() === NESTING_ROLE.toLowerCase() ? '' : '<button data-role="' + i + '" title="Remove"><svg viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>') + '</div>').join('') ||
     '<div class="extras-empty">No roles yet.</div>';
 }
 
@@ -4534,6 +4546,11 @@ function gridSortMode(){
 }
 
 function compareAgents(mode){
+  const inner = compareAgentsBy(mode);
+  // Nesting agents always go last, as one group, whatever the sort.
+  return (a, b)=> (isNesting(a) ? 1 : 0) - (isNesting(b) ? 1 : 0) || inner(a, b);
+}
+function compareAgentsBy(mode){
   const byName = (a, b)=> a.name.localeCompare(b.name);
   if(mode === 'role'){
     const rank = (a)=>{ const i = CONFIG.roles.findIndex(r=> r.name === a.role); return i < 0 ? 999 : i; };
@@ -4545,18 +4562,23 @@ function compareAgents(mode){
   return byName;
 }
 
-// When the table is sorted by supervisor, the first agent of each supervisor
-// opens a divider row: agent id -> { label, count }.
+// Divider rows: agent id -> { label, count, nesting }. When the table is sorted
+// by supervisor, the first agent of each supervisor opens one; the Nesting
+// agents (sorted last) always get their own.
 function supervisorGroups(agents){
   const out = new Map();
-  if(gridSortMode() !== 'supervisor') return out;
-  let prev;
-  agents.forEach(a=>{
-    const key = a.supervisor || '';
-    if(key === prev) return;
-    prev = key;
-    out.set(a.id, { label: key || 'No supervisor', count: agents.filter(x=> (x.supervisor || '') === key).length });
-  });
+  const nesting = agents.filter(isNesting);
+  const rest = agents.filter(a=> !isNesting(a));
+  if(gridSortMode() === 'supervisor'){
+    let prev;
+    rest.forEach(a=>{
+      const key = a.supervisor || '';
+      if(key === prev) return;
+      prev = key;
+      out.set(a.id, { label: key || 'No supervisor', count: rest.filter(x=> (x.supervisor || '') === key).length });
+    });
+  }
+  if(nesting.length) out.set(nesting[0].id, { label: NESTING_ROLE, count: nesting.length, nesting: true });
   return out;
 }
 
@@ -7655,7 +7677,7 @@ function renderMonthlyGrid(evals, scope, assignments){
   const groups = supervisorGroups(agents);
   const rowStart = (agent, span)=>{
     const g = groups.get(agent.id);
-    return (g ? '<tr class="group-row"><td colspan="' + span + '">' + escapeHtml(g.label) + '<span>' + g.count + ' agent' + (g.count === 1 ? '' : 's') + '</span></td></tr>' : '') +
+    return (g ? '<tr class="group-row' + (g.nesting ? ' nesting' : '') + '"><td colspan="' + span + '">' + escapeHtml(g.label) + '<span>' + g.count + ' agent' + (g.count === 1 ? '' : 's') + '</span></td></tr>' : '') +
       '<tr data-agent="' + escapeHtml(agent.id) + '"' + (agent.id === selectedId ? ' class="selected"' : '') + '>' +
       '<td><button type="button" class="agent-link" data-agent="' + escapeHtml(agent.id) + '">' + agentNameHtml(agent) + '</button></td>';
   };
@@ -9859,8 +9881,8 @@ function buildScoresSheet(wb, evals, scope, assignments){
     if(g){
       const gr = ws.addRow([g.label + ' · ' + g.count + ' agent' + (g.count === 1 ? '' : 's')]);
       ws.mergeCells(gr.number, 1, gr.number, header.length);
-      gr.getCell(1).font = { bold: true, color: { argb: 'FF0D7C7C' } };
-      gr.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE6F4F4' } };
+      gr.getCell(1).font = { bold: true, color: { argb: g.nesting ? 'FFB45309' : 'FF0D7C7C' } };
+      gr.getCell(1).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: g.nesting ? 'FFFEF3C7' : 'FFE6F4F4' } };
     }
     const list = byAgent[agent.id] || [];
     const role = roleOf(agent);
