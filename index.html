@@ -1372,6 +1372,17 @@
   .ve-row.res-no .lbl{ color:var(--no); }
   .ve-row.res-feedback .lbl{ color:var(--warn); }
   .ve-summary{ white-space:pre-wrap; font-family:inherit; font-size:12px; line-height:1.5; background:var(--bg-elev-2); border:1px solid var(--border); border-radius:var(--radius-sm); padding:10px 12px; margin:0; max-height:260px; overflow:auto; }
+  /* Deductions first: open by default on every saved evaluation, for everyone. */
+  .ve-ded{ border:1px solid var(--no); border-radius:var(--radius-sm); background:var(--no-soft); margin:0 0 14px; overflow:hidden; }
+  .ve-ded-head{
+    width:100%; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:9px 12px; border:0; cursor:pointer;
+    background:transparent; color:var(--no); font-size:12px; font-weight:800; text-transform:uppercase; letter-spacing:.5px; text-align:left;
+  }
+  .ve-ded-head .chev{ width:16px; height:16px; transition:transform .2s; }
+  .ve-ded.closed .ve-ded-head .chev{ transform:rotate(-90deg); }
+  .ve-ded.closed .ve-ded-list{ display:none; }
+  .ve-ded .ve-row{ background:var(--bg-elev); }
+  .ve-ded-none{ padding:8px 12px; font-size:12.5px; color:var(--text-dim); background:var(--bg-elev); border-top:1px solid var(--border); }
   .ve-subtitle{ font-size:11px; text-transform:uppercase; letter-spacing:.5px; color:var(--text-dim); font-weight:800; margin:16px 0 8px; }
   .ve-actions{ display:flex; flex-wrap:wrap; gap:8px; margin-top:16px; }
   .ve-actions .btn{ flex:1; white-space:nowrap; }
@@ -7248,7 +7259,15 @@ async function openViewEvalModal(evalId, fromProfile){
     VIEW_EVAL = { row, fromProfile: !!fromProfile };
     const d = row.details || null;
     let sectionsHtml = '';
+    let dedRows = [];
     if(d && Array.isArray(d.items) && d.items.length){
+      // Auto-zeros first, then deductions, then feedback.
+      const rank = it=> it.result === 'no' ? (it.zero ? 0 : 1) : 2;
+      dedRows = d.items.filter(it=> it.result === 'no' || it.result === 'feedback').sort((a, b)=> rank(a) - rank(b)).map(it=>
+        '<div class="ve-row res-' + it.result + '"><span class="ic">' + RESULT_ICON[it.result] + '</span><div>' +
+        '<span class="lbl">' + escapeHtml(it.label) + '</span> <span class="pts">' + (it.result === 'feedback' ? 'feedback' : it.zero ? 'Auto-Zero' : '-' + escapeHtml(String(it.pts)) + 'pts') + '</span>' +
+        (it.text ? '<span class="txt">' + escapeHtml(it.text) + '</span>' : '') +
+        (it.comment ? '<span class="txt"><b>Comments:</b> ' + escapeHtml(it.comment) + '</span>' : '') + '</div></div>');
       const groups = [];
       d.items.forEach(it=>{
         let g = groups.find(x=> x.key === it.section);
@@ -7271,6 +7290,9 @@ async function openViewEvalModal(evalId, fromProfile){
     }else{
       // Saved before full details were kept: show section scores and deductions.
       const [secs, deds] = await Promise.all([fetchSectionsFor([row.id]), fetchDeductionsFor([row.id])]);
+      dedRows = deds.slice().sort((a, b)=> (b.section_key === 'zero' ? 1 : 0) - (a.section_key === 'zero' ? 1 : 0)).map(x=>
+        '<div class="ve-row res-no"><span class="ic">' + RESULT_ICON.no + '</span><div><span class="lbl">' + escapeHtml(x.rubric_label) + '</span> <span class="pts">' +
+        (x.section_key === 'zero' ? 'Auto-Zero' : '-' + escapeHtml(String(x.points_lost)) + 'pts') + '</span></div></div>');
       sectionsHtml = secs.map(sec=>{
         const list = deds.filter(x=> x.section_key === sec.section_key);
         return '<div class="ve-section"><h4>' + escapeHtml(sec.section_title || sec.section_key) + '<span>' + sec.points_earned + ' / ' + sec.points_possible + ' pts</span></h4>' +
@@ -7295,6 +7317,9 @@ async function openViewEvalModal(evalId, fromProfile){
     body.innerHTML =
       '<div class="ve-head"><div class="ve-score ' + evalScoreClass(score) + '">' + score + '%<small>' + row.points_earned + ' / ' + row.points_possible + ' pts</small></div>' +
       (row.zero_triggered ? '<div class="ve-zero">Automatic zero</div>' : '') + '</div>' +
+      '<div class="ve-ded" id="veDeductions"><button type="button" class="ve-ded-head" id="btnToggleVeDed" aria-expanded="true">' +
+        '<span>Deductions &amp; feedback (' + dedRows.length + ')</span><svg class="chev" viewBox="0 0 24 24" fill="none"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>' +
+        '<div class="ve-ded-list">' + (dedRows.length ? dedRows.join('') : '<div class="ve-ded-none">No deductions or feedback in this evaluation.</div>') + '</div></div>' +
       '<div class="ve-meta">' + meta.map(([k, v])=> '<div><label>' + k + '</label>' + escapeHtml(String(v)) + '</div>').join('') + '</div>' +
       (d && Array.isArray(d.focusPoints) && d.focusPoints.length
         ? '<div class="ve-subtitle">Focus points</div><div class="chip-list">' + focusList(d.focusPoints).map(f=> '<span class="x-chip focus"><svg class="ic-svg" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="5" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/></svg><span>' + escapeHtml(f) + '</span></span>').join('') + '</div>' : '') +
@@ -7459,6 +7484,13 @@ function adoptSavedEvaluation(id, agentName, callDate, ticket){
 }
 
 document.getElementById('btnCloseViewEval').addEventListener('click', closeViewEvalModal);
+document.getElementById('viewEvalBody').addEventListener('click', e=>{
+  const btn = e.target.closest('#btnToggleVeDed');
+  if(!btn) return;
+  const box = document.getElementById('veDeductions');
+  box.classList.toggle('closed');
+  btn.setAttribute('aria-expanded', String(!box.classList.contains('closed')));
+});
 document.getElementById('viewEvalOverlay').addEventListener('click', (e)=>{ if(e.target.id === 'viewEvalOverlay') closeViewEvalModal(); });
 document.getElementById('btnViewEvalEdit').addEventListener('click', ()=>{ if(VIEW_EVAL) startEditingEvaluation(VIEW_EVAL.row); });
 document.getElementById('btnViewEvalDispute').addEventListener('click', ()=>{ if(VIEW_EVAL) openDispute(VIEW_EVAL.row.id); });
