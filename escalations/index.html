@@ -394,7 +394,7 @@ iVBORw0KGgoAAAANSUhEUgAAAgAAAADaCAYAAADQQvqaAAAfH0lEQVR4nO3deZRkVZXv8e+uYiommYtJ
         </div>
       </div>
       <button class="btn btn-ghost" id="btnPdfReport" title="The report of the selected period (key numbers, root causes, solutions, origins and the iTero Support heatmap), to print or save as PDF"><svg viewBox="0 0 24 24" fill="none"><path d="M7 3h7l5 5v13H7z M14 3v5h5" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M10 13h6M10 17h6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>Report</button>
-      <button class="btn btn-ghost" id="btnPptx" title="Preview the report slides, then download them as a PowerPoint file"><svg viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="12" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M12 17v3M8 20h8M8 13l2.5-3 2 2L16 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>PowerPoint</button>
+      <button class="btn btn-ghost" id="btnPptx" title="Preview the two PowerPoint options (newsletter and escalations review), then download the one you pick"><svg viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="12" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M12 17v3M8 20h8M8 13l2.5-3 2 2L16 9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>PowerPoint</button>
       <button class="btn btn-ghost" id="btnExportPeriod" title="Export the tickets closed in the period to Excel"><svg viewBox="0 0 24 24" fill="none"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Excel</button>
     </div>
 
@@ -1833,9 +1833,17 @@ const shortOrigin = o => o.replace(' (already resolved / out of scope)', ' (reso
 const shortSol = l => l.replace('Part Replacement – ', 'Replacement – ').replace('Information Shared', 'Info shared');
 
 // PDF report and PowerPoint preview: the same four pages (the 4th only when the iTero Support Excel is uploaded).
-function buildDeckHtml(pptx = false){
+function buildDeckHtml(){
   const D = deckData();
-  return reportDoc(`Escalations Report ${D.title}`, deckPagesHtml(D, { support:true }), false, false, pptx);
+  return reportDoc(`Escalations Report ${D.title}`, deckPagesHtml(D, { support:true }));
+}
+// PowerPoint preview: two decks to choose from, each shown as it will look. The newsletter deck (month of the
+// selected period, like the Newsletter button) and the escalations review of the selected period.
+function buildPptxPreview(){
+  const D = deckData(), N = nlDeckData(), rv = deckPagesHtml(D, { support:true }), nl = nlDeckPagesHtml(N);
+  const count = h => (h.match(/<section class="page/g) || []).length;
+  return reportDoc(`PowerPoint ${D.title}`, `<div class="deck" data-deck="nl">${nl}</div><div class="deck off" data-deck="review">${rv}</div>`, false, false,
+    [{ id:'nl', label:`Newsletter ${N.month} · ${count(nl)} slides` }, { id:'review', label:`Escalations review ${D.title} · ${count(rv)} slides` }]);
 }
 // The deck pages (overview, root causes and solutions, origins); opts.support adds a 4th page with the
 // iTero Support annual heatmap in the same format.
@@ -2117,6 +2125,293 @@ async function buildDeckPptx(doc = document, btn = $('btnPptx')){
   }catch(err){ console.error(err); if(doc === document) toast('Could not create the PowerPoint. Try again.'); else doc.defaultView.alert('Could not create the PowerPoint. Try again.'); }
   finally{ btn.disabled = false; if(doc !== document) btn.textContent = label; }
 }
+/* ---------- Newsletter PowerPoint: the monthly newsletter as slides (16:9) ---------- */
+// The month of the selected period, like the Newsletter button. Each slide is a list of shapes drawn twice
+// from the same numbers: as HTML for the preview and as PowerPoint with PptxGenJS, so both look the same.
+const ND = { INK:'131313', CH:'3A3632', SAGE:'647E6B', SLATE:'476262', OLIVE:'9B8C69', ROSE:'BA988C', MAUVE:'A27C7C', BOX:'F0EDE6',
+  TEAL:'27B5AF', AMB:'C98A2B', GRAY:'8A8680', PUR:'4B2E83', PALE:'C9C5BF', ZERO:'F3F1ED', TINT:'E5F5F4', MUTE:'B5B1AB' };
+function nlDeckData(){
+  const keep = [PERIOD, ANCHOR, CUSTOM_DAYS];
+  PERIOD = 'month'; ANCHOR = bounds(keep[0], keep[1])[0];
+  let R; try{ R = reportData(); } finally { [PERIOD, ANCHOR, CUSTOM_DAYS] = keep; }
+  const rows = R.closed, n = rows.length, last = addDays(R.e, -1), year = R.s.getFullYear();
+  const mName = R.s.toLocaleDateString('en-US', { month:'long' }), month = `${mName} ${year}`;
+  const ps = new Date(R.s.getFullYear(), R.s.getMonth() - 1, 1), pName = ps.toLocaleDateString('en-US', { month:'long' });
+  const prevRows = reportBase().filter(t => inRange(t._c, ps, R.s));
+  const key = t => String(t.sub_issue_type || '').trim().toLowerCase();
+  // Origins by group (largest first), each with its origins.
+  const groups = ORIGIN_GROUPS.map(([g, list]) => {
+    const os = list.map(o => ({ o, v: rows.filter(t => t._sp.details.origin === o).length })).filter(x => x.v).sort((a, b) => b.v - a.v);
+    return { g, v: os.reduce((a, x) => a + x.v, 0), os };
+  }).filter(x => x.v).sort((a, b) => b.v - a.v);
+  const withOrigin = groups.reduce((a, x) => a + x.v, 0);
+  // Weeks of the month that have closed tickets, top 10 issue categories (sub-issue type) by week.
+  const weeks = [];
+  for(let x = mondayOf(R.s); x < R.e; x = addDays(x, 7)){
+    const a = x < R.s ? R.s : x, nx = addDays(x, 7), z = nx < R.e ? nx : R.e, zl = addDays(z, -1);
+    const v = rows.filter(t => inRange(t._c, a, z)).length;
+    if(v) weeks.push({ s:a, e:z, v, label: sameDay(a, zl) ? fmtShort(a) : `${fmtShort(a)}–${a.getMonth() === zl.getMonth() ? zl.getDate() : fmtShort(zl)}` });
+  }
+  const cats = countBy(rows, t => t.sub_issue_type).slice(0, 10)
+    .map(c => ({ label:c.label, v: weeks.map(w => rows.filter(t => inRange(t._c, w.s, w.e) && key(t) === c.label.toLowerCase()).length), tot:c.value }));
+  const prevOf = l => prevRows.filter(t => key(t) === l.toLowerCase()).length;
+  const ups = countBy(rows, t => t.sub_issue_type).map(c => ({ label:c.label, d: c.value - prevOf(c.label) })).filter(x => x.d > 0).sort((a, b) => b.d - a.d).slice(0, 3);
+  // Month against month: top 10 categories over both months.
+  const both = new Map();
+  [...rows, ...prevRows].forEach(t => { const l = String(t.sub_issue_type || '').trim(); if(!l) return; const k = l.toLowerCase(); both.set(k, both.get(k) || l); });
+  const mvm = [...both.values()].map(l => ({ label:l, cur: rows.filter(t => key(t) === l.toLowerCase()).length, prev: prevOf(l) }))
+    .sort((a, b) => (b.cur + b.prev) - (a.cur + a.prev) || b.cur - a.cur).slice(0, 10);
+  const types = countBy(rows, t => t.ticket_type), sols = countBy(rows, deckSol);
+  const sup = SUP_CASES.some(r => r._d) ? supAnnual(last, r => supKind(r.label) === 'Technical', 12) : null;
+  return { R, n, month, mName, pName, year, mon: R.s.toLocaleDateString('en-US', { month:'short' }).toUpperCase(),
+    range: `${fmtLong(R.s)} to ${fmtLong(last)}, ${year}`, prev: R.prev, prevN: prevRows.length, cur: R.cur,
+    avoid: R.avoid, classed: R.valid + R.avoid, open: R.open, rep: R.rep, types, sols,
+    groups, withOrigin, weeks, cats, ups, mvm, sup: sup && sup.grid.length ? sup : null };
+}
+// Short texts of the deck, all from the numbers.
+function nlDeckText(N){
+  const d = N.n - N.prevN, vs = N.prevN ? `, ${d === 0 ? 'the same as' : `${word(Math.abs(d))} ${d > 0 ? 'more than' : 'fewer than'}`} ${N.pName}` : '';
+  const lead = !N.n ? `No escalations were closed in ${N.mName}. ${cap(word(N.open.length))} ${N.open.length === 1 ? 'escalation remains' : 'escalations remain'} open.`
+    : `${cap(word(N.n))} escalations were closed in ${N.mName}${vs}. ${cap(word(N.cur.in3))} of the ${N.cur.durs.length} were closed within three days, and ${word(N.open.length)} ${N.open.length === 1 ? 'escalation remains' : 'escalations remain'} open.`;
+  const tk = [];
+  if(N.prevN) tk.push([d > 0 ? 'Volume rose' : d < 0 ? 'Volume went down' : 'Volume held steady', `${N.n} escalations closed in ${N.mName}, ${d === 0 ? 'the same as' : `${Math.abs(d)} ${d > 0 ? 'more than' : 'fewer than'}`} ${N.pName} (${N.prevN}).`]);
+  else tk.push(['Escalations closed', `${N.n} escalations closed in ${N.mName}.`]);
+  if(N.cur.avg != null) tk.push([N.prev.avg == null ? 'Resolution time' : N.cur.avg > N.prev.avg ? 'Resolution took longer' : N.cur.avg < N.prev.avg ? 'Resolution was faster' : 'Resolution time held steady',
+    `${d1(N.cur.avg)} days on average${N.prev.avg != null ? ` vs ${d1(N.prev.avg)} in ${N.pName}` : ''}; ${pct(N.cur.in3, N.cur.durs.length)}% closed within three days.`]);
+  if(N.groups[0]) tk.push([`${N.groups[0].g} lead the origins`, `${N.groups[0].v} of ${N.n} cases (${pct(N.groups[0].v, N.n)}%); ${N.avoid} ${N.avoid === 1 ? 'case' : 'cases'} (${pct(N.avoid, N.classed)}% of classified) ${N.avoid === 1 ? 'was' : 'were'} avoidable.`]);
+  const A = N.sup;
+  if(A){ const t = A.grid[0], bi = t.v.indexOf(Math.max(...t.v));
+    tk.push([`${t.label} drives support volume`, `${Math.round(t.tot / A.all * 100)}% of the ${A.all.toLocaleString('en-US')} technical cases year to date, peaking at ${t.v[bi].toLocaleString('en-US')} in ${A.months[bi].s.toLocaleDateString('en-US', { month:'long' })}.`]); }
+  else if(N.sols[0]) tk.push([`${N.sols[0].label} was the top resolution`, `${N.sols[0].value} of ${N.n} cases (${pct(N.sols[0].value, N.n)}%)${N.rep.asked ? `; ${N.rep.n} repeat ${N.rep.n === 1 ? 'replacement' : 'replacements'}` : ''}.`]);
+  return { lead, tk: tk.slice(0, 4) };
+}
+// Slides as shapes, in inches on a 10 x 5.625 slide.
+function nlDeckSlides(N){
+  const C = ND, T = nlDeckText(N), slides = [], M = 0.45, W = 10, nf = v => v.toLocaleString('en-US');
+  const tx = (x, y, w, h, runs, o = {}) => ({ t:'text', x, y, w, h, runs: typeof runs === 'string' ? [{ text:runs }] : runs, o });
+  const box = (x, y, w, h, fill = C.BOX, r = 0.08) => ({ t:'rect', x, y, w, h, fill, r });
+  const lab = (x, y, w, t, col = C.MAUVE) => tx(x, y, w, 0.2, t.toUpperCase(), { fs:8, b:true, c:col, cs:1.5 });
+  const frame = (title, num) => [
+    { t:'rect', x:0, y:0, w:1.1, h:0.06, fill:C.SAGE }, { t:'rect', x:1.1, y:0, w:W - 1.1, h:0.06, fill:C.INK },
+    { t:'img', x:M, y:0.22, w:0.75, h:0.431 }, { t:'line', x:1.33, y:0.24, w:0, h:0.4, c:'D8D5D0' },
+    tx(1.45, 0.2, 4, 0.18, 'CSC ESCALATIONS', { fs:8, b:true, c:C.SAGE, cs:2 }),
+    tx(1.45, 0.37, 5.6, 0.36, title, { fs:20, b:true, c:C.INK, va:'middle' }),
+    tx(6.2, 0.22, 3.35, 0.18, 'MONTHLY', { fs:8, b:true, c:C.MAUVE, cs:2, al:'right' }),
+    tx(6.2, 0.4, 3.35, 0.18, N.month.toUpperCase(), { fs:8, b:true, c:C.MAUVE, cs:2, al:'right' }),
+    tx(M, 5.2, 1, 0.2, String(num), { fs:8, c:C.GRAY }),
+    tx(5.2, 5.2, 4.35, 0.2, DECK_FOOTER.replace('Team', 'team'), { fs:8, c:C.MAUVE, al:'right' }),
+  ];
+  const add = (title, shapes) => slides.push(frame(title, slides.length + 1).concat(shapes));
+  // 1. Cover
+  slides.push([
+    { t:'rect', x:0, y:0, w:1.1, h:0.06, fill:C.SAGE }, { t:'rect', x:1.1, y:0, w:W - 1.1, h:0.06, fill:C.INK },
+    { t:'rect', x:6.6, y:0.06, w:3.4, h:5.565, fill:C.BOX },
+    { t:'img', x:0.8, y:0.9, w:2.4, h:1.38 },
+    tx(0.8, 2.9, 5.5, 0.22, 'CSC ESCALATIONS', { fs:9, b:true, c:C.SAGE, cs:3 }),
+    tx(0.8, 3.18, 5.6, 0.5, 'Escalations Newsletter', { fs:26, b:true, c:C.INK, va:'middle' }),
+    tx(0.8, 3.78, 5.6, 0.28, `${N.month} edition · ${N.range}`, { fs:11, c:C.MAUVE }),
+    tx(0.8, 5.0, 5, 0.2, DECK_FOOTER.replace('Team', 'team'), { fs:8, c:C.MAUVE }),
+    tx(6.95, 1.75, 3, 0.75, N.mon, { fs:48, b:true, c:C.SAGE, va:'middle' }),
+    tx(6.95, 2.5, 3, 0.75, String(N.year), { fs:48, b:true, c:C.INK, va:'middle' }),
+    tx(6.95, 3.4, 3, 0.2, 'MONTHLY', { fs:8, b:true, c:C.MAUVE, cs:2 }),
+  ]);
+  // 2. At a glance
+  const kw = (W - 2 * M - 3 * 0.2) / 4, ky = 1.88;
+  const kcard = (i, l, v, unit, foot, col) => { const x = M + i * (kw + 0.2);
+    return [box(x, ky, kw, 1.32), lab(x + 0.18, ky + 0.17, kw - 0.3, l),
+      tx(x + 0.18, ky + 0.42, kw - 0.3, 0.52, [{ text:String(v), o:{ fs:26, b:true, c:col } }].concat(unit ? [{ text:' ' + unit, o:{ fs:11, c:C.MAUVE } }] : []), { va:'middle' }),
+      tx(x + 0.18, ky + 0.98, kw - 0.3, 0.22, foot, { fs:9, c:C.MAUVE })]; };
+  const dN = N.n - N.prevN;
+  const g2 = [box(M, 0.98, W - 2 * M, 0.74), tx(M + 0.22, 1.0, W - 2 * M - 0.44, 0.7, T.lead, { fs:11, c:C.INK, va:'middle', lh:1.25 }),
+    ...kcard(0, 'Closed', N.n, '', N.prevN ? `${dN > 0 ? '+' : dN < 0 ? '−' : ''}${Math.abs(dN)} vs ${N.pName}` : N.mName, C.INK),
+    ...kcard(1, 'Avg resolution', d1(N.cur.avg), 'days', N.prev.avg == null ? 'Opened to closed' : `${N.pName}: ${d1(N.prev.avg)} days`, C.SLATE),
+    ...kcard(2, 'Within 3 days', `${pct(N.cur.in3, N.cur.durs.length)}%`, '', `${N.cur.in3} of ${N.cur.durs.length} tickets`, C.SAGE),
+    ...kcard(3, 'Avoidable', N.avoid, '', N.classed ? `${pct(N.avoid, N.classed)}% of classified cases` : 'None classified yet', C.OLIVE)];
+  // Second row: share of the top ticket type, top resolution, repeat replacements (once answered) and open.
+  const row2 = [];
+  if(N.types[0]) row2.push({ w:2.0, v:`${pct(N.types[0].value, N.n)}%`, vs:18, t:`of the volume was ${N.types[0].label}`, c:C.SAGE });
+  if(N.sols[0]) row2.push({ w:0, v:N.sols[0].label, vs:13, t:'was the most common resolution', c:C.SAGE });
+  if(N.rep.asked) row2.push({ w:2.0, v:String(N.rep.n), vs:18, t:N.rep.n === 1 ? 'repeat replacement' : 'repeat replacements', c:C.OLIVE });
+  row2.push({ w:2.0, v:String(N.open.length), vs:18, t:N.open.length === 1 ? 'escalation remains open' : 'escalations remain open', c:C.SLATE });
+  const fixed = row2.reduce((a, r) => a + r.w, 0), flex = row2.filter(r => !r.w).length, rest = W - 2 * M - 0.2 * (row2.length - 1) - fixed;
+  let rx = M;
+  row2.forEach(r => { const w = r.w || rest / flex;
+    g2.push(box(rx, 3.36, w, 0.86), tx(rx + 0.18, 3.42, w - 0.3, 0.36, clip(r.v, Math.floor(w * 9)), { fs:r.vs, b:true, c:r.c, va:'middle' }), tx(rx + 0.18, 3.8, w - 0.3, 0.36, r.t, { fs:9, c:C.MAUVE, va:'top' }));
+    rx += w + 0.2; });
+  add(`${N.mName} at a glance`, g2);
+  // 3. Origins by group (donut)
+  if(N.groups.length){
+    const cols = [C.TEAL, C.CH, C.AMB, C.GRAY];
+    const top = g => { const t = g.os.filter(x => x.v === g.os[0].v);
+      return t.length > 1 && t.length === g.os.length ? `${t.map(x => shortOrigin(x.o).replace(/ request$/, '')).join(', ').replace(/, ([^,]*)$/, ' and $1')} (${t[0].v} each)` : `Top origin: ${shortOrigin(g.os[0].o)} (${g.os[0].v})`; };
+    const sh = [{ t:'donut', x:0.55, y:0.95, w:3.95, h:4.1, data:N.groups.map((g, i) => ({ label:g.g, v:g.v, c:cols[i % 4] })) },
+      tx(1.53, 2.65, 2.0, 0.5, String(N.withOrigin), { fs:26, b:true, c:C.INK, al:'center', va:'middle' }),
+      tx(1.53, 3.12, 2.0, 0.2, 'CLOSED', { fs:8, b:true, c:C.MAUVE, al:'center', cs:1.5 })];
+    const gy = 1.25, gh = Math.min(0.96, 3.8 / N.groups.length);
+    N.groups.forEach((g, i) => { const y = gy + i * gh;
+      sh.push({ t:'dot', x:5.2, y:y + 0.03, w:0.2, h:0.2, fill:cols[i % 4] },
+        tx(5.55, y, 4.0, 0.26, g.g, { fs:13, b:true, c:C.INK, va:'middle' }),
+        tx(5.55, y + 0.27, 4.0, 0.22, `${g.v} tickets · ${pct(g.v, N.withOrigin)}%`, { fs:11, c:C.MAUVE }),
+        tx(5.55, y + 0.5, 4.0, 0.2, clip(top(g), 58), { fs:9, c:C.MAUVE })); });
+    add('Origins by group', sh);
+    // 4. Origins in detail: one card per group, two by two.
+    const dw = (W - 2 * M - 0.2) / 2, dh = 1.86, sh4 = [];
+    N.groups.slice(0, 4).forEach((g, i) => { const x = M + (i % 2) * (dw + 0.2), y = 0.98 + Math.floor(i / 2) * (dh + 0.14);
+      sh4.push(box(x, y, dw, dh), tx(x + 0.18, y + 0.1, dw - 1.3, 0.28, g.g, { fs:12, b:true, c:C.INK, va:'middle' }),
+        tx(x + dw - 1.18, y + 0.1, 1.0, 0.28, `${g.v} · ${pct(g.v, N.withOrigin)}%`, { fs:9, c:C.MAUVE, al:'right', va:'middle' }));
+      g.os.slice(0, 5).forEach((o, j) => { const yy = y + 0.44 + j * 0.27;
+        sh4.push(tx(x + 0.18, yy, dw - 0.8, 0.25, shortOrigin(o.o), { fs:9.5, c:C.INK, va:'middle' }), tx(x + dw - 0.6, yy, 0.42, 0.25, String(o.v), { fs:9.5, b:true, c:C.INK, al:'right', va:'middle' })); });
+    });
+    add('Origins in detail', sh4);
+  }
+  // 5. Volume by week: heat table, weekly totals and the biggest increases against last month.
+  if(N.cats.length){
+    const max = Math.max(1, ...N.cats.flatMap(r => r.v)), TW = 5.95, cw0 = 2.15, ctw = 0.75, cw = (TW - cw0 - ctw) / N.weeks.length;
+    const heat = v => { const a = 0.32 + 0.5 * v / max; return [39, 181, 175].map(c => Math.round(255 + (c - 255) * a).toString(16).padStart(2, '0')).join('').toUpperCase(); };
+    const hd = (t, fill = C.CH) => ({ text:t, o:{ fill, c:'FFFFFF', b:true, al:t === 'Issue Category' ? 'left' : 'center' } });
+    const trows = [[hd('Issue Category'), ...N.weeks.map(w => hd(w.label)), hd('Total', C.TEAL)]];
+    N.cats.forEach(r => trows.push([{ text:clip(r.label, 30), o:{ fill:C.CH, c:'FFFFFF', b:true } }, ...r.v.map(v => ({ text:String(v), o:{ fill:v ? heat(v) : C.ZERO, c:v ? C.CH : C.MUTE, al:'center' } })),
+      { text:String(r.tot), o:{ fill:C.TINT, c:C.CH, b:true, al:'center' } }]));
+    trows.push([{ text:'Total Cases', o:{ fill:C.CH, c:'FFFFFF', b:true } }, ...N.weeks.map(w => ({ text:String(w.v), o:{ fill:C.TINT, c:C.CH, b:true, al:'center' } })), { text:String(N.n), o:{ fill:C.TINT, c:C.CH, b:true, al:'center' } }]);
+    const rh = Math.min(0.31, 3.95 / trows.length);
+    const sh5 = [{ t:'table', x:M, y:0.98, w:TW, colW:[cw0, ...N.weeks.map(() => cw), ctw], rh, fs:8.5, rows:trows }];
+    const cx = M + TW + 0.2, cwid = W - M - cx, ww = (cwid - 0.36) / N.weeks.length;
+    sh5.push(box(cx, 0.98, cwid, 1.62), lab(cx + 0.18, 1.12, cwid - 0.3, 'Weekly total'));
+    N.weeks.forEach((w, i) => sh5.push(tx(cx + 0.18 + i * ww, 1.45, ww, 0.5, String(w.v), { fs:N.weeks.length > 4 ? 18 : 22, b:true, c:C.SAGE, va:'middle' }),
+      tx(cx + 0.18 + i * ww, 2.0, ww, 0.3, w.label, { fs:N.weeks.length > 4 ? 6.5 : 7.5, c:C.MAUVE })));
+    sh5.push(box(cx, 2.74, cwid, 1.96), lab(cx + 0.18, 2.88, cwid - 0.3, `Increases vs ${N.pName}`));
+    if(N.ups.length) N.ups.forEach((u, i) => sh5.push(tx(cx + 0.18, 3.25 + i * 0.44, cwid - 0.95, 0.36, clip(u.label, 26), { fs:11, c:C.INK, va:'middle' }),
+      tx(cx + cwid - 0.75, 3.25 + i * 0.44, 0.57, 0.36, `+${u.d}`, { fs:13, b:true, c:C.SAGE, al:'right', va:'middle' })));
+    else sh5.push(tx(cx + 0.18, 3.25, cwid - 0.36, 0.4, `No issue category grew against ${N.pName}.`, { fs:11, c:C.INK }));
+    add('Volume by week', sh5);
+  }
+  // 6. Last month against this month.
+  if(N.prevN && N.mvm.length){
+    const dd = N.n - N.prevN, top = N.mvm.slice().sort((a, b) => b.cur - a.cur)[0], ptop = N.mvm.slice().sort((a, b) => b.prev - a.prev)[0];
+    const msg = top.label === ptop.label ? `${top.label} stayed the top category with ${top.cur} ${top.cur === 1 ? 'case' : 'cases'}${top.cur === top.prev ? ' in both months' : ` (${top.prev} in ${N.pName})`}.`
+      : `${top.label} was the top category with ${top.cur} ${top.cur === 1 ? 'case' : 'cases'}, up from ${top.prev} in ${N.pName}.`;
+    add(`${N.pName} vs ${N.mName}`, [
+      { t:'hbar', x:M, y:0.95, w:5.75, h:4.15, lw:1.75, cats:N.mvm.map(r => r.label), series:[{ name:N.mName, values:N.mvm.map(r => r.cur), c:C.TEAL }, { name:N.pName, values:N.mvm.map(r => r.prev), c:C.PALE }], legend:true, fs:8.5 },
+      box(6.45, 0.98, 3.1, 1.76), lab(6.63, 1.13, 2.8, 'Total cases closed'),
+      tx(6.63, 1.5, 2.8, 0.6, [{ text:String(N.prevN), o:{ fs:28, b:true, c:C.ROSE } }, { text:'  →  ', o:{ fs:14, c:C.GRAY } }, { text:String(N.n), o:{ fs:28, b:true, c:C.SAGE } }], { va:'middle' }),
+      tx(6.63, 2.2, 2.8, 0.25, `${N.pName} → ${N.mName} (${dd > 0 ? '+' : dd < 0 ? '−' : ''}${Math.abs(dd)})`, { fs:9.5, c:C.MAUVE }),
+      box(6.45, 2.88, 3.1, 1.82), tx(6.63, 3.0, 2.75, 1.58, msg, { fs:13, c:C.INK, va:'top', lh:1.2 }),
+    ]);
+  }
+  // 7-8. iTero Support (Salesforce cases), only when the Excel is uploaded.
+  const A = N.sup;
+  if(A){
+    const mi = A.colTot.indexOf(Math.max(...A.colTot)), pm = A.months[mi], pmL = pm.s.toLocaleDateString('en-US', { month:'long' });
+    const pTop = A.grid.slice().sort((a, b) => b.v[mi] - a.v[mi])[0], inProg = A.months[A.months.length - 1].e > new Date();
+    add(`${A.year} annual issue overview`, [
+      tx(M, 0.98, 5.75, 0.22, `Technical cases by month (top ${A.grid.length} categories)`, { fs:9.5, c:C.GRAY, al:'center' }),
+      { t:'col', x:M, y:1.22, w:5.75, h:3.88, cats:A.months.map(m => m.label), series:[{ name:'Cases', values:A.colTot, c:C.PUR }], fs:8.5 },
+      box(6.45, 0.98, 3.1, 1.76), lab(6.63, 1.13, 2.8, 'Year to date'),
+      tx(6.63, 1.42, 2.8, 0.6, nf(A.all), { fs:28, b:true, c:C.ROSE, va:'middle' }),
+      tx(6.63, 2.05, 2.8, 0.45, `cases handled in ${A.grid.length} technical categories`, { fs:9.5, c:C.MAUVE }),
+      box(6.45, 2.88, 3.1, 1.82), lab(6.63, 3.03, 2.8, `${pmL} peak`),
+      tx(6.63, 3.32, 2.8, 0.6, nf(A.colTot[mi]), { fs:28, b:true, c:C.ROSE, va:'middle' }),
+      tx(6.63, 3.95, 2.8, 0.65, `cases, with ${pTop.label} at ${nf(pTop.v[mi])}.${inProg ? ` ${A.months[A.months.length - 1].s.toLocaleDateString('en-US', { month:'long' })} is a month in progress.` : ''}`, { fs:9.5, c:C.MAUVE }),
+    ]);
+    const mon = m => m.s.toLocaleDateString('en-US', { month:'short' });
+    const sp = [box(6.3, 2.88, 3.25, 1.82), lab(6.48, 3.03, 2.9, 'Spikes vs monthly average')];
+    if(A.spikes.length) A.spikes.forEach((x, i) => sp.push(tx(6.48, 3.32 + i * 0.42, 1.85, 0.34, `${clip(x.label.replace(/^iTero Needs To Be Closed /, ''), 20)} · ${mon(x.m)}`, { fs:10, c:C.INK, va:'middle' }),
+      tx(8.3, 3.32 + i * 0.42, 1.08, 0.34, `${nf(x.v)} vs ${nf(Math.round(x.avg))}`, { fs:10, b:true, c:C.INK, al:'right', va:'middle' })));
+    else sp.push(tx(6.48, 3.32, 2.9, 0.4, 'No category spiked this year.', { fs:10, c:C.INK }));
+    add(`Top ${A.grid.length} technical categories`, [
+      { t:'hbar', x:M, y:0.95, w:5.6, h:4.15, lw:1.45, cats:A.grid.map(r => r.label), series:[{ name:'Cases', values:A.grid.map(r => r.tot), c:C.PUR }], fs:8 },
+      box(6.3, 0.98, 3.25, 1.76), lab(6.48, 1.13, 2.9, 'Share of YTD volume'),
+      ...A.grid.slice(0, 3).flatMap((r, i) => [tx(6.48, 1.4 + i * 0.4, 0.75, 0.36, `${Math.round(r.tot / A.all * 100)}%`, { fs:16, b:true, c:C.ROSE, va:'middle' }),
+        tx(7.25, 1.4 + i * 0.4, 2.15, 0.36, clip(r.label, 28), { fs:10, c:C.INK, va:'middle' })]),
+      ...sp,
+    ]);
+  }
+  // Last: key takeaways.
+  add('Key takeaways', T.tk.flatMap(([h, t], i) => { const y = 0.98 + i * 0.93;
+    return [box(M, y, W - 2 * M, 0.8), { t:'dot', x:M + 0.22, y:y + 0.16, w:0.48, h:0.48, fill:C.SAGE },
+      tx(M + 0.22, y + 0.16, 0.48, 0.48, String(i + 1), { fs:13, b:true, c:'FFFFFF', al:'center', va:'middle' }),
+      tx(M + 0.95, y + 0.12, W - 2 * M - 1.15, 0.3, h, { fs:12, b:true, c:C.INK, va:'middle' }),
+      tx(M + 0.95, y + 0.43, W - 2 * M - 1.15, 0.28, t, { fs:10, c:C.MAUVE, va:'middle' })]; }));
+  return slides;
+}
+// HTML preview of the slides (the same shapes).
+function nlDeckPagesHtml(N){
+  const pt = v => `${v}pt`, inch = v => `${(+v).toFixed(3)}in`, pos = s => `left:${inch(s.x)};top:${inch(s.y)};width:${inch(s.w)};height:${inch(s.h)};`;
+  const font = o => `font-size:${pt(o.fs || 10)};${o.b ? 'font-weight:700;' : ''}color:#${o.c || ND.INK};${o.cs ? `letter-spacing:${pt(o.cs)};` : ''}`;
+  const shape = s => {
+    if(s.t === 'rect') return `<div class="ns" style="${pos(s)}background:#${s.fill};${s.r ? `border-radius:${inch(Math.min(s.r, s.h / 2) * 0.6)};` : ''}"></div>`;
+    if(s.t === 'dot') return `<div class="ns" style="${pos(s)}background:#${s.fill};border-radius:50%"></div>`;
+    if(s.t === 'line') return `<div class="ns" style="left:${inch(s.x)};top:${inch(s.y)};width:0;height:${inch(s.h)};border-left:1px solid #${s.c}"></div>`;
+    if(s.t === 'img') return `<img class="ns" src="${REPORT_LOGO}" style="${pos(s)}">`;
+    if(s.t === 'text') return `<div class="ns nt" style="${pos(s)}${font(s.o)}justify-content:${{ top:'flex-start', middle:'center', bottom:'flex-end' }[s.o.va || 'top']};text-align:${s.o.al || 'left'};line-height:${s.o.lh || 1.2}"><div>${s.runs.map(r => `<span style="${r.o ? font(Object.assign({}, s.o, r.o)) : ''}">${esc(r.text)}</span>`).join('')}</div></div>`;
+    if(s.t === 'table') return `<table class="ns ntb" style="left:${inch(s.x)};top:${inch(s.y)};width:${inch(s.w)};font-size:${pt(s.fs)}"><colgroup>${s.colW.map(w => `<col style="width:${inch(w)}">`).join('')}</colgroup>${s.rows.map(r => `<tr style="height:${inch(s.rh)}">${r.map(c => `<td style="background:#${c.o.fill};color:#${c.o.c};${c.o.b ? 'font-weight:700;' : ''}text-align:${c.o.al || 'left'}">${esc(c.text)}</td>`).join('')}</tr>`).join('')}</table>`;
+    if(s.t === 'donut'){ const tot = s.data.reduce((a, d) => a + d.v, 0) || 1, cx = s.w / 2, cy = s.h / 2, R = Math.min(s.w, s.h) / 2 - 0.05, r = R * 0.5; let a0 = -Math.PI / 2, out = '';
+      s.data.forEach(d => { const a1 = a0 + d.v / tot * Math.PI * 2, big = a1 - a0 > Math.PI ? 1 : 0, p = (a, rr) => `${(cx + rr * Math.cos(a)).toFixed(3)} ${(cy + rr * Math.sin(a)).toFixed(3)}`;
+        out += s.data.length === 1 ? `<circle cx="${cx}" cy="${cy}" r="${(R + r) / 2}" fill="none" stroke="#${d.c}" stroke-width="${R - r}"/>`
+          : `<path d="M${p(a0, R)} A${R} ${R} 0 ${big} 1 ${p(a1, R)} L${p(a1, r)} A${r} ${r} 0 ${big} 0 ${p(a0, r)}Z" fill="#${d.c}" stroke="#fff" stroke-width="0.03"/>`;
+        const m = (a0 + a1) / 2; out += `<text x="${(cx + (R + r) / 2 * Math.cos(m)).toFixed(3)}" y="${(cy + (R + r) / 2 * Math.sin(m)).toFixed(3)}" fill="#fff" font-size="0.15" font-weight="700" text-anchor="middle" dominant-baseline="central">${d.v}</text>`; a0 = a1; });
+      return `<svg class="ns" style="${pos(s)}" viewBox="0 0 ${s.w} ${s.h}">${out}</svg>`; }
+    if(s.t === 'hbar'){ const k = s.series.length, lg = s.legend ? 0.28 : 0, rh = (s.h - lg) / s.cats.length, top = Math.max(1, ...s.series.flatMap(x => x.values)), bw = s.w - s.lw - 0.55, th = Math.min(0.17, rh * 0.72 / k);
+      let out = `<div class="ns" style="left:${inch(s.x + s.lw + 0.06)};top:${inch(s.y)};width:0;height:${inch(s.h - lg)};border-left:1px solid #${ND.CH}"></div>`;
+      s.cats.forEach((c, i) => { const y = s.y + i * rh;
+        out += `<div class="ns nt" style="left:${inch(s.x)};top:${inch(y)};width:${inch(s.lw)};height:${inch(rh)};font-size:${pt(s.fs)};color:#${ND.CH};justify-content:center;text-align:right;line-height:1.1"><div>${esc(c)}</div></div>`;
+        s.series.forEach((se, j) => { const v = se.values[i], by = y + (rh - th * k) / 2 + j * th;
+          out += `<div class="ns" style="left:${inch(s.x + s.lw + 0.07)};top:${inch(by)};width:${inch(Math.max(0.005, bw * v / top))};height:${inch(th * 0.92)};background:#${se.c}"></div><div class="ns nt" style="left:${inch(s.x + s.lw + 0.1 + bw * v / top)};top:${inch(by - 0.02)};width:0.6in;height:${inch(th + 0.04)};font-size:${pt(s.fs - 0.5)};color:#${ND.CH};justify-content:center"><div>${v.toLocaleString('en-US')}</div></div>`; }); });
+      if(s.legend) out += `<div class="ns nt" style="left:${inch(s.x)};top:${inch(s.y + s.h - 0.22)};width:${inch(s.w)};height:0.2in;font-size:${pt(s.fs)};color:#${ND.CH};text-align:center;justify-content:center"><div>${s.series.map(se => `<i style="display:inline-block;width:7pt;height:7pt;background:#${se.c};margin:0 3pt 0 10pt"></i>${esc(se.name)}`).join('')}</div></div>`;
+      return out; }
+    if(s.t === 'col'){ const se = s.series[0], cw = s.w / s.cats.length, top = Math.max(1, ...se.values), ch = s.h - 0.5;
+      let out = `<div class="ns" style="left:${inch(s.x)};top:${inch(s.y + s.h - 0.28)};width:${inch(s.w)};height:0;border-top:1px solid #${ND.CH}"></div>`;
+      s.cats.forEach((c, i) => { const v = se.values[i], bh = ch * v / top, x = s.x + i * cw;
+        out += `<div class="ns" style="left:${inch(x + cw * 0.17)};top:${inch(s.y + s.h - 0.28 - bh)};width:${inch(cw * 0.66)};height:${inch(bh)};background:#${se.c}"></div>
+          <div class="ns nt" style="left:${inch(x)};top:${inch(s.y + s.h - 0.28 - bh - 0.2)};width:${inch(cw)};height:0.18in;font-size:${pt(s.fs - 0.5)};color:#${ND.CH};text-align:center;justify-content:flex-end"><div>${v.toLocaleString('en-US')}</div></div>
+          <div class="ns nt" style="left:${inch(x)};top:${inch(s.y + s.h - 0.24)};width:${inch(cw)};height:0.2in;font-size:${pt(s.fs)};color:#${ND.CH};text-align:center"><div>${esc(c)}</div></div>`; });
+      return out; }
+    return '';
+  };
+  return `<style>
+  .nd.page{ width:10in; min-height:0; height:5.625in; overflow:hidden; display:block; font-family:Arial,Helvetica,sans-serif; } .nd.page::before{ display:none; }
+  body.pdf .nd.page{ min-height:0; height:5.625in; }
+  .nd .ns{ position:absolute; margin:0; } .nd .nt{ display:flex; flex-direction:column; overflow:hidden; } .nd img.ns{ object-fit:contain; }
+  .nd .ntb{ border-collapse:separate; border-spacing:1.5px; table-layout:fixed; } .nd .ntb td{ padding:0 6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1; }
+  </style>` + nlDeckSlides(N).map(sl => `<section class="page nd">${sl.map(shape).join('')}</section>`).join('');
+}
+// PowerPoint of the same slides.
+async function buildNlPptx(doc = document, btn){
+  const label = btn ? btn.textContent : ''; if(btn){ btn.disabled = true; btn.textContent = 'Preparing…'; }
+  try{
+    await loadPptx();
+    const N = nlDeckData(), logo = await imgData(REPORT_LOGO);
+    const pres = new PptxGenJS(); pres.layout = 'LAYOUT_16x9'; pres.theme = { headFontFace:'Arial', bodyFontFace:'Arial' };
+    pres.title = `Escalations Newsletter ${N.month}`; pres.author = DECK_FOOTER;
+    const ro = o => { const r = { fontSize:o.fs || 10, color:o.c || ND.INK }; if(o.b) r.bold = true; if(o.cs) r.charSpacing = o.cs; return r; };
+    nlDeckSlides(N).forEach(sl => {
+      const s = pres.addSlide(); s.background = { color:'FFFFFF' };
+      sl.forEach(e => {
+        if(e.t === 'rect') s.addShape(e.r ? pres.shapes.ROUNDED_RECTANGLE : pres.shapes.RECTANGLE, Object.assign({ x:e.x, y:e.y, w:e.w, h:e.h, fill:{ color:e.fill }, line:{ color:e.fill, width:0 } }, e.r ? { rectRadius:e.r } : {}));
+        else if(e.t === 'dot') s.addShape(pres.shapes.OVAL, { x:e.x, y:e.y, w:e.w, h:e.h, fill:{ color:e.fill }, line:{ color:e.fill, width:0 } });
+        else if(e.t === 'line') s.addShape(pres.shapes.LINE, { x:e.x, y:e.y, w:0, h:e.h, line:{ color:e.c, width:0.75 } });
+        else if(e.t === 'img') s.addImage({ data:logo, x:e.x, y:e.y, w:e.w, h:e.h });
+        else if(e.t === 'text') s.addText(e.runs.map(r => ({ text:r.text, options:ro(Object.assign({}, e.o, r.o || {})) })),
+          Object.assign({ x:e.x, y:e.y, w:e.w, h:e.h, margin:0, isTextBox:true, valign:e.o.va || 'top', align:e.o.al || 'left', fit:'shrink' }, e.o.lh ? { lineSpacingMultiple:e.o.lh } : {}));
+        else if(e.t === 'table') s.addTable(e.rows.map(r => r.map(c => ({ text:c.text, options:{ fill:{ color:c.o.fill }, color:c.o.c, bold:!!c.o.b, align:c.o.al || 'left', fontSize:e.fs } }))),
+          { x:e.x, y:e.y, w:e.w, colW:e.colW, rowH:e.rows.map(() => e.rh), border:{ type:'solid', pt:1.5, color:'FFFFFF' }, margin:[0, 0.06, 0, 0.06], valign:'middle', fontFace:'Arial' });
+        else if(e.t === 'donut') s.addChart(pres.charts.DOUGHNUT, [{ name:'Groups', labels:e.data.map(d => d.label), values:e.data.map(d => d.v) }],
+          { x:e.x, y:e.y, w:e.w, h:e.h, holeSize:50, chartColors:e.data.map(d => d.c), showValue:true, showPercent:false, showLegend:false, dataLabelColor:'FFFFFF', dataLabelFontSize:11, dataLabelFontBold:true, dataBorder:{ pt:2, color:'FFFFFF' } });
+        else if(e.t === 'hbar' || e.t === 'col') s.addChart(pres.charts.BAR, e.series.map(se => ({ name:se.name, labels:e.cats, values:se.values })),
+          { x:e.x, y:e.y, w:e.w, h:e.h, barDir:e.t === 'hbar' ? 'bar' : 'col', barGrouping:'clustered', chartColors:e.series.map(se => se.c), barGapWidthPct:e.t === 'hbar' ? 40 : 35,
+            catAxisOrientation:e.t === 'hbar' ? 'maxMin' : 'minMax', valAxisHidden:true, valGridLine:{ style:'none' }, catGridLine:{ style:'none' }, catAxisLineColor:ND.CH,
+            catAxisLabelColor:ND.CH, catAxisLabelFontSize:e.fs, showValue:true, dataLabelPosition:'outEnd', dataLabelFontSize:e.fs - 0.5, dataLabelColor:ND.CH, dataLabelFormatCode:'#,##0',
+            showLegend:!!e.legend, legendPos:'b', legendFontSize:e.fs, legendColor:ND.CH });
+      });
+    });
+    const fileName = `Escalations Newsletter ${N.month}.pptx`;
+    if(doc === document) await pres.writeFile({ fileName });
+    else { const blob = await pres.write({ outputType:'blob' }), a = doc.createElement('a');
+      a.href = URL.createObjectURL(blob); a.download = fileName; doc.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); }
+  }catch(err){ console.error(err); if(doc === document) toast('Could not create the PowerPoint. Try again.'); else doc.defaultView.alert('Could not create the PowerPoint. Try again.'); }
+  finally{ if(btn){ btn.disabled = false; btn.textContent = label; } }
+}
+
 // The report page around the pages: print styles, the top bar and the PDF download. Shared by Escalations and White Glove.
 function reportDoc(title, pages, autoDownload, portrait = false, pptx = false){
   return `<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><title>${esc(title)}</title><style>
@@ -2128,6 +2423,8 @@ function reportDoc(title, pages, autoDownload, portrait = false, pptx = false){
   .bar button{ background:transparent; color:#f2efeb; border:1px solid #5a5650; border-radius:8px; padding:8px 16px; font:600 13px Inter,-apple-system,sans-serif; cursor:pointer; }
   .bar button.primary{ background:#2cd4c8; border-color:#2cd4c8; color:#10201f; }
   .bar button:disabled{ opacity:.6; cursor:default; }
+  .bar .seg{ display:inline-flex; border:1px solid #5a5650; border-radius:8px; overflow:hidden; margin-right:6px; } .bar .seg button{ border:0; border-radius:0; }
+  .bar .seg button.on{ background:#f2efeb; color:#2b2926; } .deck.off{ display:none; }
   .page{ width:11in; min-height:8.5in; margin:16px auto; background:#fff; display:flex; flex-direction:column; break-after:page; box-shadow:0 6px 24px rgba(30,25,20,.12); position:relative; }
   .page::before{ content:''; position:absolute; left:0; top:0; width:100%; height:4px; background:linear-gradient(90deg,#2cd4c8 0 64px,#3d3935 64px); }
   .page:last-child{ break-after:auto; }
@@ -2186,7 +2483,8 @@ function reportDoc(title, pages, autoDownload, portrait = false, pptx = false){
   body.pdf{ background:#fff; } body.pdf .bar{ display:none; } body.pdf .page{ margin:0; box-shadow:none; break-after:auto; min-height:calc(8.5in - 2px); } body.pdf .page + .page{ break-before:page; }
   ${portrait ? 'body.pdf .page{ min-height:calc(11in - 2px); }' : ''}
   </style><link rel="preconnect" href="https://fonts.googleapis.com"><link id="fontcss" rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" media="print" onload="this.media='all'"></head><body>
-  <div class="bar"><span>${esc(title)}</span>${pptx ? '<button class="primary" id="pp" onclick="makePptx(this)">Download PowerPoint</button>' : ''}<button${pptx ? '' : ' class="primary"'} id="dl" onclick="makePdf()">Download PDF</button><button onclick="window.print()">Print</button></div>
+  <div class="bar">${pptx ? `<span class="seg">${pptx.map((d, i) => `<button${i ? '' : ' class="on"'} data-deck="${d.id}" onclick="pickDeck(this)">${esc(d.label)}</button>`).join('')}</span><button class="primary" id="pp" onclick="makePptx(this)">Download PowerPoint</button>`
+    : `<span>${esc(title)}</span><button class="primary" id="dl" onclick="makePdf()">Download PDF</button><button onclick="window.print()">Print</button>`}</div>
   <div id="pages">${pages}</div>
   <script>
   // Draws the pages straight into a PDF file, letter size landscape. The PDF library loads the first time it is needed.
@@ -2210,8 +2508,15 @@ function reportDoc(title, pages, autoDownload, portrait = false, pptx = false){
   }
   ${autoDownload ? "window.addEventListener('load', makePdf);" : ''}
   // PowerPoint preview: the file is made by the tracker tab that opened this one, and saved from here.
+  // Two decks to pick from: the shown one is the one downloaded.
+  function pickDeck(b){
+    document.querySelectorAll('.seg button').forEach(x => x.classList.toggle('on', x === b));
+    document.querySelectorAll('.deck').forEach(d => d.classList.toggle('off', d.dataset.deck !== b.dataset.deck));
+    window.scrollTo(0, 0);
+  }
   function makePptx(btn){
-    if(window.opener && !window.opener.closed && window.opener.buildDeckPptx) window.opener.buildDeckPptx(document, btn);
+    const on = document.querySelector('.seg button.on'), fn = on && on.dataset.deck === 'nl' ? 'buildNlPptx' : 'buildDeckPptx';
+    if(window.opener && !window.opener.closed && window.opener[fn]) window.opener[fn](document, btn);
     else alert('The Escalations tracker tab was closed. Open the PowerPoint again from the tracker.');
   }
   <\/script>
@@ -2453,7 +2758,7 @@ function openReport(html){
 // Download: the same report drawn in a hidden frame and saved as a PDF, without opening it.
 $('btnPdfReport').addEventListener('click', ()=> openReport(buildDeckHtml()));
 // PowerPoint: opens the slides first to preview them, with a Download PowerPoint button on top.
-$('btnPptx').addEventListener('click', ()=> openReport(buildDeckHtml(true)));
+$('btnPptx').addEventListener('click', ()=> openReport(buildPptxPreview()));
 
 /* ---------- Export ---------- */
 function exportRows(rows, name){
