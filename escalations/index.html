@@ -192,6 +192,7 @@
   .kpi .k-label{ font-size:11px; text-transform:uppercase; letter-spacing:.6px; color:var(--text-dim); font-weight:700; }
   .kpi .k-value{ font-size:30px; font-weight:800; margin-top:6px; font-variant-numeric:tabular-nums; letter-spacing:-.5px; }
   .kpi .k-foot{ font-size:12px; color:var(--text-faint); margin-top:2px; }
+  .kpi .k-foot .prm b{ font-size:18px; } .kpi .k-foot .prm i{ font-size:11px; }
   .kpi .k-foot a{ color:var(--accent); text-decoration:none; } .kpi .k-foot a:hover{ text-decoration:underline; }
 
   .grid-2{ display:grid; grid-template-columns: 2fr 1fr; gap:12px; margin-bottom:12px; }
@@ -1358,6 +1359,13 @@ function repeatRepl(closed){
 // "X% had a previous replacement (n of m)": percentage of ALL part replacements of the period with Yes (user,
 // 2026-12-30: tracking of replacements that came after an earlier one). Unanswered ones count as not Yes and are named.
 const prevReplPct = r => pct(r.n, r.repl);
+// Visual version for the HTML pages: big percentage, a bar filled to it, and the count under the bar.
+document.head.insertAdjacentHTML('beforeend', '<style id="prm-css"></style>');
+const prevReplMeter = (r, col = '#c2453d') => `<div class="prm"><b style="color:${col}">${prevReplPct(r)}%</b><div><span class="prt"><span style="width:${prevReplPct(r)}%;background:${col}"></span></span><i>had a previous replacement · ${r.n} of ${r.repl}${r.asked < r.repl ? ` · ${r.repl - r.asked} not answered` : ''}</i></div></div>`;
+const PRM_CSS = `.prm{ display:flex; align-items:center; gap:10px; margin-top:8px; } .prm b{ font-size:20px; font-weight:700; line-height:1; } .prm > div{ flex:1; min-width:0; }
+  .prm .prt{ display:block; height:8px; border-radius:4px; background:rgba(120,110,100,.18); overflow:hidden; } .prm .prt span{ display:block; height:8px; border-radius:4px; min-width:3px; }
+  .prm i{ display:block; font-style:normal; font-size:10px; margin-top:4px; opacity:.85; }`;
+$('prm-css').textContent = PRM_CSS;
 const prevReplTxt = (r, short = false) => `${prevReplPct(r)}% had a previous replacement (${r.n} of ${r.repl})${!short && r.asked < r.repl ? ` · ${r.repl - r.asked} not answered` : ''}`;
 const rmaType = t => (t._sp.solution || '').replace(/^part replacement\s*[–-]?\s*/i, '').replace(/\s*\|.*$/, '').trim() || 'Part';
 function renderHeatmap(){
@@ -1452,7 +1460,7 @@ function renderReport(){
   const parts = closed.filter(isPart).length;
   $('kParts').textContent = parts;
   const rr = repeatRepl(closed);
-  $('kPartsFoot').innerHTML = closed.length ? esc(`${Math.round(parts / closed.length * 100)}% of closed`) + (rr.asked ? `<br>${esc(prevReplTxt(rr))}` : '') : '';
+  $('kPartsFoot').innerHTML = closed.length ? esc(`${Math.round(parts / closed.length * 100)}% of closed`) + (rr.asked ? prevReplMeter(rr) : '') : '';
   const avYes = closed.filter(t => t._sp.details.avoidable === 'Yes').length, avSet = closed.filter(t => t._sp.details.avoidable === 'Yes' || t._sp.details.avoidable === 'No').length;
   $('kAvoid').textContent = avYes;
   $('kAvoidFoot').textContent = avSet ? `${Math.round(avYes / avSet * 100)}% of the ${avSet} with Avoidable filled` : 'None with Avoidable filled';
@@ -1869,7 +1877,7 @@ function deckPagesHtml(D, opts = {}){
   const cell = (l, v, f, cls = '') => `<div class="rc ${cls}"><div class="rl">${esc(l)}</div><div class="rv">${v}</div><div class="rf">${esc(f)}</div></div>`;
   const solTop = D.sols.slice(0, 7), solRest = D.sols.length - solTop.length;
   const p2 = `<section class="page dk">${head('Root Causes & Solutions')}<div class="db">
-    <div class="rep"><div class="rt"><div class="kl">Part replacements</div><div class="big">${R.total}<small>replacements</small></div><div class="kf">${pct(R.total, n)}% of the ${n} closed escalations</div>${D.rep.asked ? `<div class="kf rp">${esc(prevReplTxt(D.rep))}</div>` : ''}</div>
+    <div class="rep"><div class="rt"><div class="kl">Part replacements</div><div class="big">${R.total}<small>replacements</small></div><div class="kf">${pct(R.total, n)}% of the ${n} closed escalations</div>${D.rep.asked ? prevReplMeter(D.rep) : ''}</div>
       ${cell('Full unit', R.full, 'PPC & Wand', 'ct')}${cell('PPC only', R.ppc, 'Scanner PC')}${cell('Wand only', R.wand, 'Wand / cable')}${cell('Wheelstand', R.wheel, 'Cart stand')}${cell('DOA', R.doa, `${R.doaOrigin} ${R.doaOrigin === 1 ? 'case' : 'cases'} came from a faulty replacement`, 'cr')}</div>
     <div class="two"><div><h2>Top 5 root causes</h2>${bars(D.top, n, 'dark')}${D.tieNote ? `<p class="note">${esc(D.tieNote)}</p>` : ''}</div>
       <div><h2>Solutions provided</h2>${bars(solTop.map(r => ({ label: shortSol(r.label), value: r.value })), n)}${solRest > 0 ? `<p class="note">+${solRest} other ${solRest === 1 ? 'solution' : 'solutions'} with fewer tickets.</p>` : ''}</div></div>
@@ -1904,7 +1912,7 @@ function deckPagesHtml(D, opts = {}){
   .dk .rep{ display:grid; grid-template-columns:1.9fr repeat(5,1fr); gap:12px; background:#faf9f7; border:1px solid #ece8e3; border-radius:10px; padding:18px 20px; margin-bottom:40px; }
   .dk .big{ font-size:46px; font-weight:600; color:#2b2926; line-height:1.1; margin:4px 0; }
   .dk .rc{ background:#fff; border:1px solid #ece8e3; border-radius:8px; padding:10px 12px; } .dk .rl{ font-size:8.5px; font-weight:600; letter-spacing:1px; text-transform:uppercase; color:#7c766e; } .dk .rc{ text-align:left; } .dk .rc.ct .rl{ color:#1a9e95; } .dk .rc.cr .rl{ color:#c2453d; }
-  .dk .kf.rp{ color:#c2453d; font-weight:600; margin-top:4px; } .dk .rv{ font-size:28px; font-weight:600; margin:4px 0 2px; } .dk .rf{ font-size:9px; color:#7c766e; line-height:1.35; }
+  .dk .prm i{ color:#7c766e; font-size:9px; } ${PRM_CSS.replace(/\.prm/g, '.dk .prm')} .dk .rv{ font-size:28px; font-weight:600; margin:4px 0 2px; } .dk .rf{ font-size:9px; color:#7c766e; line-height:1.35; }
   .dk .hb{ width:100%; border-collapse:collapse; } .dk .hb td{ padding:12px 0; vertical-align:middle; } .dk .hb .l{ width:44%; font-size:13px; }
   .dk .hb .b{ padding:0 12px; } .dk .tr{ display:block; height:11px; border-radius:6px; background:#f0ede9; overflow:hidden; } .dk .fl{ display:block; height:11px; border-radius:6px; background:#2cd4c8; } .dk .hb.dark .fl{ background:#3d3935; }
   .dk .hb .v{ width:62px; text-align:right; white-space:nowrap; } .dk .hb .v b{ font-size:12px; } .dk .hb .v i{ font-style:normal; font-size:9px; color:#7c766e; margin-left:6px; }
@@ -2028,12 +2036,17 @@ async function buildDeckPptx(doc = document, btn = $('btnPptx')){
     s = pres.addSlide({ masterName:'CONTENT' });
     s.addText('Root Causes & Solutions', { placeholder:'title' });
     s.addText(D.dates, { placeholder:'src' });
-    s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x:M, y:0.95, w:W - 2 * M, h:1.3, fill:{ color:BOX }, line:{ color:BOXB, width:0.75 }, rectRadius:0.08 });
+    const PB = D.rep.asked ? 0.12 : 0;   // the box grows a little when the previous replacement bar is shown
+    s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x:M, y:0.95, w:W - 2 * M, h:1.3 + PB, fill:{ color:BOX }, line:{ color:BOXB, width:0.75 }, rectRadius:0.08 });
     label(s, 'Part replacements', M + 0.25, 1.07, 3);
-    s.addText([{ text:String(RP.total), options:{ fontSize:40, bold:true, color:INK } }, { text:'  replacements', options:{ fontSize:13, color:MUT } }], tb({ x:M + 0.25, y:1.3, w:2.6, h:0.6, valign:'bottom' }));
-    s.addText(`${pct(RP.total, n)}% of the ${n} closed escalations`, tb({ x:M + 0.25, y:D.rep.asked ? 1.84 : 1.92, w:2.6, h:0.18, fontSize:9, color:MUT }));
+    s.addText([{ text:String(RP.total), options:{ fontSize:40, bold:true, color:INK } }, { text:'  replacements', options:{ fontSize:13, color:MUT } }], tb({ x:M + 0.25, y:D.rep.asked ? 1.22 : 1.3, w:2.6, h:0.6, valign:'bottom' }));
+    s.addText(`${pct(RP.total, n)}% of the ${n} closed escalations`, tb({ x:M + 0.25, y:D.rep.asked ? 1.8 : 1.92, w:2.6, h:0.18, fontSize:9, color:MUT }));
     // Repeat replacements: the unit already had a replacement before (answered on the ticket).
-    if(D.rep.asked) s.addText(prevReplTxt(D.rep, true), tb({ x:M + 0.25, y:2.02, w:2.6, h:0.18, fontSize:8.5, bold:true, color:RED }));
+    if(D.rep.asked){ const pv = prevReplPct(D.rep), bx = M + 0.85, bw = 1.6;
+      s.addText(`${pv}%`, tb({ x:M + 0.25, y:2.0, w:0.58, h:0.3, fontSize:15, bold:true, color:RED, valign:'middle' }));
+      s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x:bx, y:2.05, w:bw, h:0.09, fill:{ color:'E4DFD9' }, line:{ color:'E4DFD9', width:0 }, rectRadius:0.045 });
+      s.addShape(pres.shapes.ROUNDED_RECTANGLE, { x:bx, y:2.05, w:Math.max(0.05, bw * pv / 100), h:0.09, fill:{ color:RED }, line:{ color:RED, width:0 }, rectRadius:0.045 });
+      s.addText(`had a previous replacement · ${D.rep.n} of ${D.rep.repl}`, tb({ x:bx, y:2.16, w:1.75, h:0.15, fontSize:7.5, color:MUT })); }
     const cells = [['Full unit', RP.full, 'PPC & Wand', TEALD], ['PPC only', RP.ppc, 'Scanner PC', MUT], ['Wand only', RP.wand, 'Wand / cable', MUT], ['Wheelstand', RP.wheel, 'Cart stand', MUT],
       ['DOA', RP.doa, `${RP.doaOrigin} ${RP.doaOrigin === 1 ? 'case' : 'cases'} came from a faulty replacement`, RED]];
     const cx0 = 3.25, cw = (W - M - 0.2 - cx0 - 4 * 0.15) / 5;
@@ -2236,12 +2249,16 @@ function nlDeckSlides(N){
   const row2 = [];
   if(N.types[0]) row2.push({ w:2.0, v:`${pct(N.types[0].value, N.n)}%`, vs:18, t:`of the volume was ${N.types[0].label}`, c:C.SAGE });
   if(N.sols[0]) row2.push({ w:0, v:N.sols[0].label, vs:13, t:'was the most common resolution', c:C.SAGE });
-  if(N.rep.asked) row2.push({ w:2.0, v:`${prevReplPct(N.rep)}%`, vs:18, t:`of part replacements had a previous one (${N.rep.n} of ${N.rep.repl})`, c:C.OLIVE });
+  if(N.rep.asked) row2.push({ w:2.0, v:`${prevReplPct(N.rep)}%`, vs:18, t:`had a previous replacement · ${N.rep.n} of ${N.rep.repl}`, c:C.OLIVE, bar:prevReplPct(N.rep) });
   row2.push({ w:2.0, v:String(N.open.length), vs:18, t:N.open.length === 1 ? 'escalation remains open' : 'escalations remain open', c:C.SLATE });
   const fixed = row2.reduce((a, r) => a + r.w, 0), flex = row2.filter(r => !r.w).length, rest = W - 2 * M - 0.2 * (row2.length - 1) - fixed;
   let rx = M;
   row2.forEach(r => { const w = r.w || rest / flex;
-    g2.push(box(rx, 3.36, w, 0.86), tx(rx + 0.18, 3.42, w - 0.3, 0.36, clip(r.v, Math.floor(w * 9)), { fs:r.vs, b:true, c:r.c, va:'middle' }), tx(rx + 0.18, 3.8, w - 0.3, 0.36, r.t, { fs:9, c:C.MAUVE, va:'top' }));
+    g2.push(box(rx, 3.36, w, 0.86), tx(rx + 0.18, 3.42, w - 0.3, 0.36, clip(r.v, Math.floor(w * 9)), { fs:r.vs, b:true, c:r.c, va:'middle' }));
+    // Part replacements with a previous one: a bar filled to the percentage, then the count.
+    if(r.bar != null) g2.push(box(rx + 0.18, 3.82, w - 0.36, 0.08, 'DCD6CC', 0.04), box(rx + 0.18, 3.82, Math.max(0.05, (w - 0.36) * r.bar / 100), 0.08, r.c, 0.04),
+      tx(rx + 0.18, 3.94, w - 0.3, 0.24, r.t, { fs:7.5, c:C.MAUVE, va:"top" }));
+    else g2.push(tx(rx + 0.18, 3.8, w - 0.3, 0.36, r.t, { fs:9, c:C.MAUVE, va:'top' }));
     rx += w + 0.2; });
   add(`${N.mName} at a glance`, g2);
   // 3. Origins by group (donut)
@@ -2742,7 +2759,7 @@ function buildNewsletterHtml(autoDownload = false, pick = null){
       <div class="kpi a"><div class="kl">Avg resolution</div><div class="kv">${cur.avg == null ? '–' : d1(cur.avg)}<small>days</small></div><div class="kf">${prev.avg == null ? '&nbsp;' : `${esc(pmName)}: ${d1(prev.avg)} days`}</div></div>
       <div class="kpi t"><div class="kl">Closed within 3 days</div><div class="kv">${pct(cur.in3, cur.durs.length)}%</div><div class="kf">${cur.in3} of ${cur.durs.length} tickets</div></div>
       <div class="kpi kr"><div class="kl">Avoidable</div><div class="kv">${R.avoid}</div><div class="kf">${pct(R.avoid, R.valid + R.avoid)}% of classified cases</div></div>
-      ${R.rep.asked ? `<div class="kpi kr"><div class="kl">Previous replacement</div><div class="kv">${prevReplPct(R.rep)}%</div><div class="kf">${R.rep.n} of ${R.rep.repl} part replacements had one before${R.rep.asked < R.rep.repl ? ` · ${R.rep.repl - R.rep.asked} not answered` : ''}</div></div>` : ''}
+      ${R.rep.asked ? `<div class="kpi kr"><div class="kl">Previous replacement</div><div class="kv">${prevReplPct(R.rep)}%</div><div class="kf"><span class="prt" style="display:block;height:6px;border-radius:3px;background:#efece8;overflow:hidden;margin:2px 0 5px"><span style="display:block;height:6px;border-radius:3px;min-width:3px;width:${prevReplPct(R.rep)}%;background:#c2453d"></span></span>${R.rep.n} of ${R.rep.repl} part replacements${R.rep.asked < R.rep.repl ? ` · ${R.rep.repl - R.rep.asked} not answered` : ''}</div></div>` : ''}
     </div>
     ${breakdown()}
     <div class="cols">
